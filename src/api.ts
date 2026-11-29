@@ -14,7 +14,19 @@ export type ClipVisibility = {
   }[];
 };
 
+export type BankFingerprint = {
+  status: 'match' | 'mismatch';
+  bankSha256: string;
+  sourceSha256: string;
+  localMatchesIngest: boolean;
+  checkedAt: string;
+};
+
+export type AppearanceCue = { time: number; boxRatio: number; colors: Record<string, string> };
+
 export type ClipForensics = {
+  colorMode?: 'color' | 'grayscale' | 'unknown';
+  bankFingerprint?: BankFingerprint;
   container?: {
     probed?: boolean;
     formatName?: string;
@@ -137,6 +149,7 @@ export type Analysis = {
   error: string;
   createdAt: string;
   result: {
+    trackAppearance?: Record<string, AppearanceCue[]>;
     windowStart?: number;
     windowEnd?: number;
     sampledFrames?: number;
@@ -504,6 +517,8 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id: id, threshold }),
   }),
   deleteClip: (id: string) => request(`/clips/${id}`, { method: 'DELETE' }),
+  verifyBankFingerprint: (id: string, sha256: string) =>
+    request<ClipForensics>(`/clips/${id}/bank-fingerprint`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sha256 }) }),
   integrity: (id: string) => request<{ verified: boolean; sourceMatches: boolean; analysisMatches: boolean; sourceSha256: string; analysisSha256: string; normalized: boolean; checkedAt: string; notice: string }>(`/clips/${id}/integrity`),
 };
 

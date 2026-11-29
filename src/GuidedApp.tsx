@@ -11,8 +11,17 @@ import '@fontsource/noto-sans-devanagari/700.css';
 import './guided.css';
 
 const steps = ['प्रवेश', 'नया मामला', 'वीडियो अपलोड', 'फ़ाइल जाँच', 'लेन-देन', 'जाँच', 'व्यक्ति चुनें', 'बेहतर चित्र', 'अन्य क्लिप', 'साक्ष्य पत्र'];
-type Draft = { step: number; caseNumber: string; atmId: string; clipId: string; analysisId: string; selectedId: string; uncertain: boolean; reviewed: boolean; timeMode: 'clip' | 'absolute'; transactionTime: string; clipStart: string; windowSeconds: number; quickScan: boolean; note: string; extraClipId?: string; extraAnalysisId?: string };
+type Draft = { step: number; caseNumber: string; atmId: string; clipId: string; analysisId: string; selectedId: string; uncertain: boolean; reviewed: boolean; timeMode: 'clip' | 'absolute'; transactionTime: string; clipStart: string; windowSeconds: number; quickScan: boolean; note: string; appearanceTrack?: string; faceUnavailable?: boolean; extraClipId?: string; extraAnalysisId?: string };
 const fresh: Draft = { step: 1, caseNumber: '', atmId: '', clipId: '', analysisId: '', selectedId: '', uncertain: false, reviewed: false, timeMode: 'clip', transactionTime: '', clipStart: '', windowSeconds: 30, quickScan: true, note: '' };
+// Treat inputs as readings on the same CCTV clock, independent of this device's timezone.
+function clockMs(value: string) {
+  return value ? Date.parse(`${value}Z`) : Number.NaN;
+}
+
+function clockText(value: number) {
+  return Number.isFinite(value) ? new Date(value).toISOString().slice(0, 19).replace('T', ' ') : '';
+}
+
 function savedDraft(): Draft { try { return { ...fresh, ...JSON.parse(localStorage.getItem('drishti-tool-draft') || '{}') }; } catch { return fresh; } }
 function message(error: unknown) { return error instanceof Error && error.name === 'AbortError' ? 'अपलोड रोक दिया गया। सर्वर पर फ़ाइल की जाँच कुछ समय तक चल सकती है।' : error instanceof Error ? error.message : 'कुछ गड़बड़ हुई। फिर से प्रयास करें।'; }
 
@@ -31,6 +40,7 @@ export default function App() {
   const [inspectedCandidate, setInspectedCandidate] = useState<Candidate | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [bankDigest, setBankDigest] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
   const [uploadSeconds, setUploadSeconds] = useState(0);
@@ -44,13 +54,57 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
 
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
-  const go = (step: number) => { setError(''); update({ step: Math.max(1, Math.min(9, step)) }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const clip = clips.find((item) => item.id === draft.clipId);
+  const bankCheck = clip?.forensics?.bankFingerprint;
+  const bankVerified = bankCheck?.status === 'match' && bankDigest.trim().toLowerCase() === bankCheck.bankSha256;
+  const go = (step: number) => {
+    if (step > 3 && !bankVerified) {
+      setError('Bank ka diya hua file hash match hona zaroori hai. Pehle File check karein.');
+      update({ step: 3 });
+      return;
+    }
+    setError('');
+    update({ step: Math.max(1, Math.min(9, step)) });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const startMs = clockMs(draft.clipStart);
+  const endMs = startMs + (clip?.duration ?? 0) * 1000;
+  const incidentMs = clockMs(draft.transactionTime);
+  const incidentInside = Number.isFinite(incidentMs) && incidentMs >= startMs && incidentMs < endMs;
   const candidates = analysis?.candidates || [];
   const selected = candidates.find((item) => item.id === draft.selectedId);
   const trackFrames = selected && selected.trackId > 0 ? candidates.filter(
     (item) => item.trackId === selected.trackId && item.reviewStatus !== 'rejected',
   ) : [];
+
+  const trackAppearance = analysis?.result.trackAppearance ?? {};
+  const faceCandidates = trackFrames.length ? trackFrames : selected ? [selected] : [];
+  const usableFace = faceCandidates.some((candidate) => candidate.score > 0 && !candidate.flags.some((flag) =>
+    ['low resolution', 'low face confidence', 'partial face', 'possible mask', 'possible helmet', 'possible cap / headgear'].includes(flag),
+  ));
+  const showAppearance = draft.uncertain || (draft.faceUnavailable ?? !usableFace);
+  const selectedTrack = selected?.trackId ? String(selected.trackId) : '';
+  const appearanceTrack = selectedTrack || draft.appearanceTrack || '';
+  const appearance = trackAppearance[appearanceTrack] ?? [];
+  const appearanceSample = [...appearance].sort((a, b) => Object.keys(b.colors).length - Object.keys(a.colors).length)[0];
+  const ratios = appearance.map((sample) => sample.boxRatio).sort((a, b) => a - b);
+  const silhouetteRatio = ratios.length ? ratios[Math.floor(ratios.length / 2)] : null;
+  useEffect(() => { setBankDigest(bankCheck?.bankSha256 ?? ''); }, [clip?.id]);
+  useEffect(() => {
+    if (user && clip && draft.step > 3 && bankCheck?.status !== 'match') update({ step: 3 });
+  }, [user, clip?.id, bankCheck?.status, draft.step]);
+  const verifyBankDigest = () => void run(async () => {
+    if (!clip) return;
+    const forensics = await api.verifyBankFingerprint(clip.id, bankDigest.trim());
+    setClips((items) => items.map((item) => item.id === clip.id ? { ...item, forensics } : item));
+  });
+  const chooseClip = (id: string) => {
+    setBankDigest('');
+    setAnalysis(null);
+    update({ clipId: id, analysisId: '', selectedId: '', appearanceTrack: '', faceUnavailable: false, reviewed: false,
+      uncertain: false, clipStart: '', transactionTime: '', timeMode: 'absolute', extraClipId: '', extraAnalysisId: '' });
+    go(3);
+  };
 
   useEffect(() => { localStorage.setItem('drishti-tool-draft', JSON.stringify(draft)); }, [draft]);
   useEffect(() => {
@@ -147,17 +201,16 @@ export default function App() {
         setExtraAnalysis(null);
         update({ extraClipId: result.id, extraAnalysisId: '' });
       } else {
-        update({ clipId: result.id, analysisId: '', selectedId: '', reviewed: false, uncertain: false, extraClipId: '', extraAnalysisId: '' });
-        go(3);
+        chooseClip(result.id);
       }
     }).finally(() => { setUploading(false); uploadController.current = null; });
   };
   const scan = () => void run(async () => {
     if (!clip) throw new Error('Pehle video chunein.');
-    if (!draft.transactionTime) throw new Error('Transaction ka time batayein.');
-    if (draft.timeMode === 'absolute' && !draft.clipStart) throw new Error('CCTV video ka shuru hone wala time batayein.');
-    const result = await api.analyze({ clip_id: clip.id, transaction_time: draft.transactionTime, time_mode: draft.timeMode, clip_start_time: draft.clipStart, transaction_ref: '', case_ref: draft.caseNumber, window_seconds: draft.windowSeconds, quick_scan: draft.quickScan });
-    update({ analysisId: result.id, selectedId: '', uncertain: false, reviewed: false, step: 5 }); setAnalysis(null);
+    if (!bankVerified) throw new Error('Pehle bank ka file hash match karein.');
+    if (!incidentInside) throw new Error('Transaction ka time is video ke andar hona chahiye.');
+    const result = await api.analyze({ clip_id: clip.id, transaction_time: draft.transactionTime, time_mode: 'absolute', clip_start_time: draft.clipStart, transaction_ref: '', case_ref: draft.caseNumber, window_seconds: draft.windowSeconds, quick_scan: draft.quickScan });
+    update({ analysisId: result.id, selectedId: '', uncertain: false, reviewed: false, faceUnavailable: false, appearanceTrack: '', step: 5 }); setAnalysis(null);
   });
   const extraClip = clips.find((item) => item.id === draft.extraClipId && item.id !== draft.clipId);
   const activeExtraAnalysis = extraAnalysis?.id === draft.extraAnalysisId ? extraAnalysis : null;
@@ -178,9 +231,23 @@ export default function App() {
   const confirm = (candidate?: Candidate) => void run(async () => {
     if (candidate) { await api.review(candidate.id, 'selected', draft.note); update({ selectedId: candidate.id, uncertain: false, reviewed: true }); }
     else { if (analysis) await api.recordFootageObservation(analysis.id, { time: analysis.transactionOffsetSeconds || 0, visibility: 'unavailable', note: draft.note || 'Officer could not confirm a transaction person.', incidentId: '' }); update({ selectedId: '', uncertain: true, reviewed: true }); }
+    update({ faceUnavailable: undefined, appearanceTrack: '' });
     go(7);
   });
-  const search = () => void run(async () => { if (draft.selectedId) { const result = await api.search(draft.selectedId); setMatches(result.matches); } go(8); });
+  const search = () => void run(async () => {
+    if (showAppearance && analysis && appearanceSample && silhouetteRatio !== null) {
+      const colors = Object.entries(appearanceSample.colors).map(([region, color]) => `${region}: ${color}`);
+      const note = `Appearance cues (Track ${appearanceTrack}, clip time ${formatDuration(appearanceSample.time)}): ${[...colors, `median person-box width/height ${silhouetteRatio.toFixed(2)}`].join(', ')}. Automated cues for officer review.`;
+      if (!analysis.observations?.some((item) => item.note === note)) {
+        await api.recordFootageObservation(analysis.id, { time: appearanceSample.time, visibility: 'unavailable', note });
+      }
+    }
+    if (!showAppearance && draft.selectedId) {
+      const result = await api.search(draft.selectedId);
+      setMatches(result.matches);
+    } else setMatches([]);
+    go(8);
+  });
   const scanMode = analysis?.result.scanMode ?? (draft.quickScan ? 'quick' : 'detailed');
 
   if (loading) return <main className="center"><p>दृष्टि खुल रहा है…</p></main>;
@@ -213,7 +280,7 @@ export default function App() {
     </div>
   </main>;
 
-  return <div className="shell"><header className="app-header"><div className="brand"><Logo tone="light" /><span>Drishti</span></div><span className="header-case">{draft.caseNumber || 'Naya case'}</span><div className="header-right"><button onClick={() => setHelpOpen(true)}>Help / FAQ</button><a href="/legacy?tab=desk">Advanced tools</a><span>{user.displayName}</span><button onClick={() => void run(async () => { await api.authLogout(); setUser(null); })}>Log out</button></div></header><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>Jaanch ka raasta</p>{steps.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>STEP {draft.step} / 9</span><button onClick={() => { if (window.confirm('Naya case shuru karein? Is screen ka saved progress hat jayega.')) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>Naya case</button></div>{error && <div role="alert" className="error">{error}</div>}
+  return <div className="shell"><header className="app-header"><div className="brand"><Logo tone="light" /><span>Drishti</span></div><span className="header-case">{draft.caseNumber || 'Naya case'}</span><div className="header-right"><button onClick={() => setHelpOpen(true)}>Help / FAQ</button><a href="/legacy?tab=desk">Advanced tools</a><span>{user.displayName}</span><button onClick={() => void run(async () => { await api.authLogout(); setUser(null); })}>Log out</button></div></header><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>Jaanch ka raasta</p>{steps.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 > 3 && !bankVerified || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>STEP {draft.step} / 9</span><button onClick={() => { if (window.confirm('Naya case shuru karein? Is screen ka saved progress hat jayega.')) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>Naya case</button></div>{error && <div role="alert" className="error">{error}</div>}
     {draft.step === 1 && <section className="task"><h1>Naya case shuru karein</h1><p>Case number aur ATM ID likhein. Baaki cheezein agle screens par aayengi.</p><div className="fields"><label>Case number<input value={draft.caseNumber} onChange={(e) => update({ caseNumber: e.target.value })} placeholder="Jaise FIR-2026-014" maxLength={40} /></label><label>ATM ID<input value={draft.atmId} onChange={(e) => update({ atmId: e.target.value })} placeholder="Jaise ATM-014" maxLength={40} /></label></div><button className="primary" disabled={!draft.caseNumber.trim() || !draft.atmId.trim()} onClick={() => go(2)}>Aage badhein <span>→</span></button></section>}
     {draft.step === 2 && <section className="task">
       <h1>Video chunein</h1>
@@ -230,15 +297,51 @@ export default function App() {
         <small>{Math.floor(uploadSeconds / 60)} min {uploadSeconds % 60} sec hue</small>
         <button type="button" className="secondary" onClick={() => uploadController.current?.abort()}>Wait rok dein</button>
       </div>}
-      {clips.length > 0 && <div className="compact-list"><h2>Pehle se available</h2>{clips.slice(0, 5).map((item) => <button key={item.id} onClick={() => { update({ clipId: item.id }); go(3); }}>{item.filename}<span>Chunein →</span></button>)}</div>}
+      {clips.length > 0 && <div className="compact-list"><h2>Pehle se available</h2>{clips.slice(0, 5).map((item) => <button key={item.id} onClick={() => chooseClip(item.id)}>{item.filename}<span>Chunein →</span></button>)}</div>}
       <Back onClick={() => go(1)} />
     </section>}
-    {draft.step === 3 && <section className="task"><h1>File theek hai?</h1><p>Video ki jankari check karein. Original file ka record safe rehta hai.</p>{clip ? <><div className="file-preview"><video src={clip.videoUrl} poster={clip.posterUrl} controls preload="metadata" /><div><strong>{clip.filename}</strong><dl><dt>Video format</dt><dd>{clip.codec || 'अज्ञात'}</dd><dt>Size</dt><dd>{clip.width} × {clip.height}</dd><dt>Duration</dt><dd>{formatDuration(clip.duration)}</dd><dt>File size</dt><dd>{formatBytes(clip.sizeBytes)}</dd></dl></div></div><div className="notice">{clip.normalized ? 'वीडियो को चलने योग्य प्रारूप में बदला गया है। मूल फ़ाइल सुरक्षित है।' : clip.previewReady ? 'वीडियो चलाने के लिए तैयार है।' : 'पूर्वावलोकन नहीं चल रहा। डीवीआर सॉफ़्टवेयर से MP4 (H.264) निर्यात करके फिर अपलोड करें।'}</div><button className="primary" disabled={!clip.previewReady} onClick={() => go(4)}>File sahi hai, aage badhein →</button></> : <p>Video nahi mila. Pichhle step par upload karein.</p>}<Back onClick={() => go(2)} /></section>}
-    {draft.step === 4 && <section className="task"><h1>Transaction ka time batayein</h1><p>Isi time ke aas paas ka video scan hoga.</p><div className="choice-row"><button className={draft.timeMode === 'clip' ? 'chosen' : ''} onClick={() => update({ timeMode: 'clip', transactionTime: '' })}>Video ka time</button><button className={draft.timeMode === 'absolute' ? 'chosen' : ''} onClick={() => update({ timeMode: 'absolute', transactionTime: '' })}>Bank ka time</button></div><div className="fields"><label>{draft.timeMode === 'clip' ? 'वीडियो में समय (HH:MM:SS)' : 'बैंक लेन-देन का समय'}<input required type={draft.timeMode === 'clip' ? 'text' : 'datetime-local'} placeholder={draft.timeMode === 'clip' ? '00:02:30' : undefined} pattern={draft.timeMode === 'clip' ? '\\d{2,3}:\\d{2}:\\d{2}' : undefined} value={draft.transactionTime} onChange={(e) => update({ transactionTime: e.target.value })} /></label>{draft.timeMode === 'absolute' && <label>CCTV video kab shuru hua?<input type="datetime-local" value={draft.clipStart} onChange={(e) => update({ clipStart: e.target.value })} /><small>Bank aur CCTV ki ghadi alag ho sakti hai. Dono time dekar sahi jagah dhoondhein.</small></label>}<label>Kitne time tak dekhein?<select value={draft.windowSeconds} onChange={(e) => update({ windowSeconds: Number(e.target.value) })}><option value={15}>15 second dono taraf</option><option value={30}>30 second dono taraf</option><option value={60}>1 minute dono taraf</option><option value={120}>2 minute dono taraf</option><option value={300}>5 minute dono taraf</option></select></label>
+    {draft.step === 3 && <section className="task">
+      <h1>Video ki file check karein</h1>
+      {clip ? <>
+        <div className="file-preview"><video src={clip.videoUrl} poster={clip.posterUrl} controls preload="metadata" />
+          <div><strong>{clip.filename}</strong><dl>
+            <dt>File format</dt><dd>{clip.filename.split('.').pop()?.toUpperCase() || 'Unknown'}</dd>
+            <dt>Codec</dt><dd>{clip.codec || 'Unknown'}</dd>
+            <dt>Footage color</dt><dd>{clip.forensics?.colorMode || 'Unknown'}</dd>
+            <dt>Duration</dt><dd>{formatDuration(clip.duration)}</dd>
+            <dt>File size</dt><dd>{formatBytes(clip.sizeBytes)}</dd>
+            <dt>Review copy</dt><dd>{clip.normalized ? clip.playbackCodec : 'Original upload'}</dd>
+          </dl></div>
+        </div>
+        <div className="fields"><label>Uploaded video ka file code (SHA-256)<code className="hash-value">{clip.sha256}</code></label>
+          <label>Bank se mila file code (SHA-256)<input value={bankDigest} onChange={(event) => setBankDigest(event.target.value)}
+            placeholder="Bank ka 64-character code" spellCheck={false} /><small>Bank se alag mila code likhein. Upar wala code yahan copy karke verify na karein.</small></label>
+        </div>
+        <button type="button" className="secondary" disabled={busy || !/^[0-9a-f]{64}$/i.test(bankDigest.trim())} onClick={verifyBankDigest}>File code milayein</button>
+        {bankCheck && bankDigest.trim().toLowerCase() === bankCheck.bankSha256 && <div className={bankCheck.status === 'match' ? 'notice' : 'error'} role="status">
+          {bankCheck.status === 'match' ? 'Code match hua. Bank aur uploaded file ek jaisi hain.'
+            : 'Code match nahi hua. Bank se isi video export ka code dobara maangein.'} Checked {bankCheck.checkedAt}.
+        </div>}
+        <button className="primary" disabled={busy || !clip.previewReady || !bankVerified} onClick={() => go(4)}>Video ka time milayein</button>
+      </> : <p>Upload or select footage to continue.</p>}
+      <Back onClick={() => go(2)} />
+    </section>}
+    {draft.step === 4 && <section className="task"><h1>Video ka time milayein</h1>
+      <p>Enter the actual start shown by the CCTV clock. The end is calculated from the video duration. Use the same clock for the incident.</p>
+      <div className="fields">
+        <label>CCTV video kab shuru hua?<input type="datetime-local" step="1" value={draft.clipStart} onChange={(e) => update({ clipStart: e.target.value })} /></label>
+        <label>CCTV video kab khatam hua?<input readOnly value={clockText(endMs)} placeholder="Calculated from start time and clip duration" /></label>
+        <label>Transaction kab hua?<input type="datetime-local" step="1" value={draft.transactionTime} onChange={(e) => update({ transactionTime: e.target.value })} /></label>
+        <label>Kitna time check karein?<select value={draft.windowSeconds} onChange={(e) => update({ windowSeconds: Number(e.target.value) })}>
+          <option value={15}>±15 seconds</option><option value={30}>±30 seconds</option><option value={60}>±1 minute</option>
+          <option value={120}>±2 minutes</option><option value={300}>±5 minutes</option>
+        </select></label>
+        {incidentInside && <p>Scan from {clockText(Math.max(startMs, incidentMs - draft.windowSeconds * 1000))} to {clockText(Math.min(endMs, incidentMs + draft.windowSeconds * 1000))}.</p>}
+        {Number.isFinite(incidentMs) && Number.isFinite(startMs) && !incidentInside && <p role="alert">Transaction ka time is video ke bahar hai.</p>}
       <label>Scan mode<select value={draft.quickScan ? 'quick' : 'detailed'} onChange={(event) => update({ quickScan: event.target.value === 'quick' })}>
         <option value="quick">Quick scan</option><option value="detailed">Detailed scan</option>
       </select><small>Quick scan kam frames check karta hai. Chehra kuch pal ke liye dikhe toh Detailed scan chunein.</small></label>
-    </div><button className="primary" disabled={busy || !draft.transactionTime || draft.timeMode === 'absolute' && !draft.clipStart} onClick={scan}>{busy ? 'जाँच शुरू हो रही है…' : 'Video scan karein →'}</button><Back onClick={() => go(3)} /></section>}
+    </div><button className="primary" disabled={busy || !incidentInside || !bankVerified} onClick={scan}>{busy ? 'जाँच शुरू हो रही है…' : 'Video scan karein →'}</button><Back onClick={() => go(3)} /></section>}
     {draft.step === 5 && <section className="task">
       <h1>{analysis?.status === 'completed' ? 'वीडियो जाँच पूरी हुई' : analysis?.status === 'failed' ? 'वीडियो जाँच पूरी नहीं हुई' : 'वीडियो जाँचा जा रहा है'}</h1>
       <p>{scanMode === 'quick' ? 'त्वरित जाँच' : 'विस्तृत जाँच'} · {draft.transactionTime} ke aas paas ±{draft.windowSeconds} sec.</p>
@@ -273,16 +376,36 @@ export default function App() {
       <div className="actions person-review-actions"><button className="secondary" disabled={busy} onClick={() => confirm()}>Pakka nahi</button><button className="primary" disabled={busy || !selected} onClick={() => confirm(selected)}>Is person ko chunein →</button></div>
       <Back onClick={() => go(5)} />
     </section>}
-    {draft.step === 7 && <section className="task"><h1>Best frames dekhein</h1>{selected && !draft.uncertain && <div className="face-grid">
+    {draft.step === 7 && <section className="task"><h1>{showAppearance ? 'Chehra saaf nahi? Kapde aur scene dekhein' : 'Best frames dekhein'}</h1>
+    {selected && !draft.uncertain && <label><input type="checkbox" checked={showAppearance}
+      onChange={(event) => update({ faceUnavailable: event.target.checked })} /> Chehra saaf nahi dikh raha</label>}
+    {showAppearance && <>
+      {!selected?.trackId && Object.keys(trackAppearance).length > 0 && <label>Video mein person chunein
+        <select value={appearanceTrack} onChange={(event) => update({ appearanceTrack: event.target.value })}>
+          <option value="">Select a track</option>
+          {Object.keys(trackAppearance).map((id) => <option key={id} value={id}>Track {id} at {formatDuration(trackAppearance[id][0].time)}</option>)}
+        </select>
+      </label>}
+      {appearanceSample && clip && <div className="file-preview"><video key={appearanceSample.time} src={`${clip.videoUrl}#t=${appearanceSample.time}`} controls preload="metadata" /></div>}
+      {clip?.forensics?.colorMode === 'color' && appearanceSample && <dl>
+        {['Upper clothing', 'Trousers', 'Footwear area', 'Cap', 'Eyewear'].map((region) =>
+          <div key={region}><dt>{region}</dt><dd>{appearanceSample.colors[region] || 'Unavailable'}</dd></div>)}
+      </dl>}
+      {clip?.forensics?.colorMode !== 'color' && <p>Kapdon ka rang sirf color video mein pata chalega.</p>}
+      {silhouetteRatio !== null && <p>Median person-box width ÷ height: {silhouetteRatio.toFixed(2)} across {appearance.length} samples. Posture and camera angle affect this estimate.</p>}
+      {!appearanceSample && <p>Appearance cues require a usable person track. Review the source footage if none is available.</p>}
+      {appearanceSample && <p>Verify these automated region estimates against the footage before continuing. Continuing saves them as a review observation.</p>}
+    </>}
+    {selected && !showAppearance && <div className="face-grid">
       <figure className="face"><img src={selected.imageUrl} alt="Original selected face crop" /><figcaption>Original · {selected.timeLabel}</figcaption></figure>
       <figure className="face"><img src={selected.enhancedUrl} alt="Enhanced face crop for review" /><figcaption>Enhanced · review ke liye</figcaption></figure>
     </div>}
-    {analysis && !draft.uncertain && trackFrames.length > 0 && <div className="guided-extra-clip guided-track-picture">
+    {analysis && !showAppearance && trackFrames.length > 0 && <div className="guided-extra-clip guided-track-picture">
       <TrackFacePicture key={trackFrames.map((frame) => frame.id).join(',')} analysis={analysis} frames={trackFrames}
         onResult={(result) => setReviewPicture({ analysisId: analysis.id, trackId: trackFrames[0].trackId, result })} />
     </div>}
-    <p>Quality score aur dikkat ek saath dekhein. Officer ka choice: {draft.uncertain ? 'पुष्टि नहीं' : `Person ${selected?.trackId || ''}`}.</p>{candidates.length ? <div className="frame-list">{candidates.slice(0, 8).map((item) => <div className="frame-row" key={item.id}><img src={item.imageUrl} alt={`Face frame at ${item.timeLabel}`} /><div><strong>{item.timeLabel}</strong><span>Quality {Math.round(item.score)}/100</span><small>{item.flags.length ? item.flags.join(', ') : 'गुणवत्ता संबंधी चेतावनी नहीं'}</small></div></div>)}</div> : <div className="notice">Koi face frame nahi mila. Report mein yeh baat likhi jayegi.</div>}<button className="primary" onClick={search}>Dusri clips mein dekhein →</button><Back onClick={() => go(6)} /></section>}
-    {draft.step === 8 && <section className="task"><h1>Dusri clips mein dekhein</h1><p>Milta-julta chehra ek lead hai. Identity ka proof nahi.</p>{draft.uncertain ? <div className="notice">Person confirm nahi hua, isliye face search skip kiya gaya.</div> : busy ? <p>Search chal rahi hai…</p> : matches.length ? <div className="frame-list">{matches.slice(0, 8).map((item) => <div className="frame-row" key={item.id}><img src={item.imageUrl} alt="Possible match frame" /><div><strong>Possible match</strong><span>{item.filename}</span><small>{Math.round(item.similarity)}% milta-julta · {item.timeLabel}</small></div></div>)}</div> : <div className="notice">Abhi koi possible match nahi mila.</div>}<div className="guided-extra-clip">
+    {!showAppearance && <p>Quality score aur dikkat ek saath dekhein. Officer ka choice: {draft.uncertain ? 'पुष्टि नहीं' : `Person ${selected?.trackId || ''}`}.</p>}{!showAppearance && candidates.length > 0 && <div className="frame-list">{candidates.slice(0, 8).map((item) => <div className="frame-row" key={item.id}><img src={item.imageUrl} alt={`Face frame at ${item.timeLabel}`} /><div><strong>{item.timeLabel}</strong><span>Quality {Math.round(item.score)}/100</span><small>{item.flags.length ? item.flags.join(', ') : 'गुणवत्ता संबंधी चेतावनी नहीं'}</small></div></div>)}</div>}<button className="primary" disabled={busy} onClick={search}>Dusri clips mein dekhein →</button><Back onClick={() => go(6)} /></section>}
+    {draft.step === 8 && <section className="task"><h1>Dusri clips mein dekhein</h1><p>Milta-julta chehra ek lead hai. Identity ka proof nahi.</p>{showAppearance ? <div className="notice">Face search was skipped for this review because no usable face was selected.</div> : busy ? <p>Search chal rahi hai…</p> : matches.length ? <div className="frame-list">{matches.slice(0, 8).map((item) => <div className="frame-row" key={item.id}><img src={item.imageUrl} alt="Possible match frame" /><div><strong>Possible match</strong><span>{item.filename}</span><small>{Math.round(item.similarity)}% milta-julta · {item.timeLabel}</small></div></div>)}</div> : <div className="notice">Abhi koi possible match nahi mila.</div>}<div className="guided-extra-clip">
       <h2>Dusri CCTV clip jodein</h2>
       <label>Camera channel<select value={extraCamera} onChange={(event) => setExtraCamera(event.target.value)} disabled={busy}>
         {['ATM-01', 'ATM-02', 'ATM-03', 'ATM-04'].map((channel) => <option key={channel}>{channel}</option>)}
@@ -315,16 +438,16 @@ export default function App() {
       })}>Matches phir search karein</button>}
     </div>
     <div className="guided-extra-clip">
-      {analysis && selected && selected.trackId > 0
+      {analysis && !showAppearance && selected && selected.trackId > 0
         ? <CrossCameraFaceReview key={selected.id + ':' + (draft.extraAnalysisId || '') + ':' + (activeExtraAnalysis?.status || '')}
           analyses={[{ ...analysis, candidates: candidates.filter((crop) => crop.trackId === selected.trackId) }, ...(activeExtraAnalysis ? [activeExtraAnalysis] : [])]}
           initialCandidateId={selected.id} />
         : <><h2>Best face from 4–5 frames</h2><p>Pehli clip mein ek tracked face chunein.</p></>}
     </div>
     <button className="primary" onClick={() => go(9)}>Evidence sheet par jaayein →</button><Back onClick={() => go(7)} /></section>}
-    {draft.step === 9 && <section className="task"><h1>Evidence sheet</h1><p>Download se pehle officer ka review check karein.</p><div className="summary"><div><span>Case</span><strong>{draft.caseNumber}</strong></div><div><span>ATM ID</span><strong>{draft.atmId}</strong></div><div><span>Video</span><strong>{clip?.filename || 'अनुपलब्ध'}</strong></div><div><span>Officer ka choice</span><strong>{draft.uncertain ? 'पुष्टि नहीं' : selected ? `Person ${selected.trackId}` : 'लंबित'}</strong></div></div><div className="notice">Yeh generated sheet local review record hai. Officer ko source video aur facts alag se verify karne honge.</div>{draft.reviewed && analysis?.status === 'completed' ? <a className="primary download" href={`/api/evidence/${analysis.id}.pdf`} download>Evidence sheet download karein ↓</a> : <p className="error">Officer review poora hone ke baad download milega.</p>}{reviewPicture && !draft.uncertain && reviewPicture.analysisId === analysis?.id && reviewPicture.trackId === selected?.trackId &&
+    {draft.step === 9 && <section className="task"><h1>Evidence sheet</h1><p>Download se pehle officer ka review check karein.</p><div className="summary"><div><span>Case</span><strong>{draft.caseNumber}</strong></div><div><span>ATM ID</span><strong>{draft.atmId}</strong></div><div><span>Video</span><strong>{clip?.filename || 'अनुपलब्ध'}</strong></div><div><span>Officer ka choice</span><strong>{draft.uncertain ? 'पुष्टि नहीं' : selected ? `Person ${selected.trackId}` : 'लंबित'}</strong></div></div><div className="notice">Yeh generated sheet local review record hai. Officer ko source video aur facts alag se verify karne honge.</div>{draft.reviewed && analysis?.status === 'completed' && <a className="secondary" href={`/api/evidence/${analysis.id}/manifest.json`} download>Download manifest</a>}{draft.reviewed && analysis?.status === 'completed' ? <a className="primary download" href={`/api/evidence/${analysis.id}.pdf`} download>Evidence sheet download karein ↓</a> : <p className="error">Officer review poora hone ke baad download milega.</p>}{reviewPicture && !showAppearance && reviewPicture.analysisId === analysis?.id && reviewPicture.trackId === selected?.trackId &&
       <div><a className="secondary" href={reviewPicture.result.imageUrl} download="drishti-final-face.png">Review picture PNG download karein</a></div>}
       <Back onClick={() => go(8)} /></section>}
-  </main></div>{inspectedCandidate && <FrameInspector candidate={inspectedCandidate} clip={clips.find((item) => item.id === inspectedCandidate.clipId)} onClose={() => setInspectedCandidate(null)} />}{helpOpen && <div className="help-overlay" role="dialog" aria-modal="true" aria-label="Help and FAQ"><div className="help-dialog"><button className="help-close" onClick={() => setHelpOpen(false)} aria-label="Close help">×</button><h2>Madad chahiye?</h2><p>Har screen par sirf ek kaam karein. Pichhe jaane se saved case nahi mitta.</p><details><summary>DVR video nahi chal raha?</summary><p>DVR software mein MP4 (H.264) export karke phir upload karein. Original file apne paas rakhein.</p></details><details><summary>Bank aur CCTV time alag hain?</summary><p>Transaction screen par “Bank ka time” chunein aur CCTV video ka start time bhi dein.</p></details><details><summary>Chehra saaf nahi hai?</summary><p>“Pakka nahi” chunein. Galat identity confirm karne ki zaroorat nahi hai.</p></details><details><summary>Match ka matlab kya hai?</summary><p>“Possible match” sirf ek lead hai. Officer ko original videos khud dekhne honge.</p></details></div></div>}</div>;
+  </main></div>{inspectedCandidate && <FrameInspector candidate={inspectedCandidate} clip={clips.find((item) => item.id === inspectedCandidate.clipId)} onClose={() => setInspectedCandidate(null)} />}{helpOpen && <div className="help-overlay" role="dialog" aria-modal="true" aria-label="Help and FAQ"><div className="help-dialog"><button className="help-close" onClick={() => setHelpOpen(false)} aria-label="Close help">×</button><h2>Madad chahiye?</h2><p>Har screen par sirf ek kaam karein. Pichhe jaane se saved case nahi mitta.</p><details><summary>DVR video nahi chal raha?</summary><p>DVR software mein MP4 (H.264) export karke phir upload karein. Original file apne paas rakhein.</p></details><details><summary>Bank ka file code match nahi ho raha?</summary><p>Bank se isi video export ka SHA-256 code maangein. Code alag ho toh file dobara check ya upload karein.</p></details><details><summary>Bank aur CCTV time alag hain?</summary><p>“Video ka time milayein” screen par CCTV video ka start time aur transaction ka time dein.</p></details><details><summary>Chehra saaf nahi hai?</summary><p>“Pakka nahi” chunein. Galat identity confirm karne ki zaroorat nahi hai.</p></details><details><summary>Match ka matlab kya hai?</summary><p>“Possible match” sirf ek lead hai. Officer ko original videos khud dekhne honge.</p></details></div></div>}</div>;
 }
 function Back({ onClick }: { onClick: () => void }) { return <button className="back" onClick={onClick}>← Pichhe jaayein</button>; }
