@@ -1,3 +1,4 @@
+import Benchmarks from './Benchmarks';
 import ClipVisibilityPanel, { useClipVisibility } from './ClipVisibility';
 import LoginHeadline from './LoginHeadline';
 import Logo from './Logo';
@@ -21,11 +22,12 @@ import {
   LiveEvidenceResponse, LiveEvidenceSubject, LiveIncident, ReportsData, SecurityOverview, StreamDetection, StreamsResponse, WatchlistEntry,
 } from './api';
 
-type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
+type Page = 'benchmarks' | 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
 const pageCopy: Record<Page, { title: string; subtitle: string }> = {
+  benchmarks: { title: 'Benchmarks', subtitle: 'Model speed and labelled detection results' },
   desk: { title: 'ATM video review', subtitle: 'Review CCTV footage, transaction windows, face frames, and case evidence.' },
   surveillance: { title: 'Real-Time Detection Console (Local Sandbox)', subtitle: 'Optional real-time local/IP-Webcam AI monitor that collects suspicious scene & face DB evidence automatically and alerts on repeat appearances (no live bank CCTV link).' },
   intel: { title: 'Case intel & journey', subtitle: 'Multi-camera suspect reconstruction, live SFace watchlist & courtroom readiness brief.' },
@@ -252,6 +254,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
         }}>
           <NavItem active={page === 'surveillance'} label={t('Live cameras')} icon={<Radio size={15} />} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'intel'} label={t('Case history')} icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'benchmarks'} label={t('Benchmarks')} icon={<Gauge size={15} />} onClick={() => { setPage('benchmarks'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'reports'} label={t('Reports')} icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'audit'} label={t('Activity log')} icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'visibility'} label={t('CCTV visibility')} icon={<Eye size={15} />} onClick={() => { setPage('visibility'); setSmallNavOpen(false); }} />
@@ -369,6 +372,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           {page === 'visibility' && <section className="clip-visibility-page"><ClipVisibilityPanel clips={clips} /></section>}
           {page === 'geometry' && <GeometryResearch analyses={analyses} analysisId={selectedAnalysisId} onSelect={setSelectedAnalysisId} />}
           {page === 'search' && <SearchWorkspace analyses={analyses} candidateId={selectedCandidateId} reference={searchReference} onCandidateChange={setSelectedCandidateId} onReview={openReview} />}
+          {page === 'benchmarks' && <Benchmarks clips={clips} />}
           {page === 'reports' && <Reports data={reportData} analyses={analyses} events={events} />}
           {page === 'audit' && <Audit items={audit} events={events} integrity={auditIntegrity} />}
           {page === 'accounts' && user.role === 'administrator' && <AccessControl currentUser={user} onToast={setToast} />}
