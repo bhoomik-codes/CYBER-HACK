@@ -391,11 +391,18 @@ def _occlusion_and_quality(
     return round(score, 1), metrics, flags
 
 
-def _in_atm_zone(box: tuple[int, int, int, int], width: int, height: int) -> bool:
+def _in_atm_zone(box: tuple[int, int, int, int], width: int, height: int, region=(0.20, 0.18, 0.86, 0.96)) -> bool:
     """Default ATM keypad / cash-slot interaction zone (central 22%..85% X, 18%..96% Y)."""
     cx = (box[0] + box[2]) / (2.0 * max(width, 1))
     cy = (box[1] + box[3]) / (2.0 * max(height, 1))
-    return 0.20 <= cx <= 0.86 and 0.18 <= cy <= 0.96
+    return region[0] <= cx <= region[2] and region[1] <= cy <= region[3]
+
+
+def _inside_camera_boundary(box: tuple[int, int, int, int, float], width: int, height: int, region) -> bool:
+    """Use the detected person's foot point so glass-boundary edge cases stay inside."""
+    x1, _, x2, y2 = box[:4]
+    x, y = (x1 + x2) / (2 * max(width, 1)), y2 / max(height, 1)
+    return region[0] <= x <= region[2] and region[1] <= y <= region[3]
 
 
 def run_analysis(analysis_id: str) -> None:
@@ -446,7 +453,10 @@ def run_analysis(analysis_id: str) -> None:
         byte_tracker = advanced_vision.new_tracker()
         tracking_engine = person_tracking_label(byte_tracker)
 
-        color_mode = store.json_load(clip["forensics_json"], {}).get("colorMode", "unknown")
+        metadata = store.json_load(clip["forensics_json"], {})
+        color_mode = metadata.get("colorMode", "unknown")
+        atm_region = metadata.get("atm", {}).get("region")
+        interaction_region = atm_region or (0.20, 0.18, 0.86, 0.96)
         appearance = {}
         while has_frame and sampled < MAX_SAMPLED_FRAMES:
             seconds = forensics.video_frame_time(cap)
@@ -465,6 +475,9 @@ def run_analysis(analysis_id: str) -> None:
             has_frame = cap.grab()
 
             boxes = detect_person_boxes(frame)
+            detection_boundary = metadata.get("atm", {}).get("boundary")
+            if detection_boundary:
+                boxes = [box for box in boxes if _inside_camera_boundary(box, frame.shape[1], frame.shape[0], detection_boundary)]
             if byte_tracker is None:
                 tracks, previous, next_track = match_tracks(boxes, previous, next_track)
             else:
@@ -483,7 +496,7 @@ def run_analysis(analysis_id: str) -> None:
 
             # Track terminal presence & shoulder-surfing proximity
             terminal_tracks = [
-                tid for tid, box in tracks if tid != 0 and _in_atm_zone(box[:4], width, height)
+                tid for tid, box in tracks if tid != 0 and _in_atm_zone(box[:4], width, height, interaction_region)
             ]
             for tid in terminal_tracks:
                 track_terminal_hits[tid] = track_terminal_hits.get(tid, 0) + 1
@@ -497,8 +510,9 @@ def run_analysis(analysis_id: str) -> None:
 
             # Card-slot / keypad ROI structural change heuristic when terminal is unoccupied
             if not terminal_tracks:
-                kx1, ky1 = int(width * 0.35), int(height * 0.42)
-                kx2, ky2 = int(width * 0.72), int(height * 0.78)
+                left, top, right, bottom = atm_region or (0.35, 0.42, 0.72, 0.78)
+                kx1, ky1 = int(width * left), int(height * top)
+                kx2, ky2 = int(width * right), int(height * bottom)
                 keypad_roi = frame[ky1:ky2, kx1:kx2]
                 if keypad_roi.size > 0:
                     edges = float(cv2.Canny(cv2.cvtColor(keypad_roi, cv2.COLOR_BGR2GRAY), 60, 150).mean())
@@ -520,7 +534,7 @@ def run_analysis(analysis_id: str) -> None:
                 if roi.size == 0:
                     continue
                 faces = detect_track_faces(detector, roi, track_id != 0)
-                at_terminal = track_id != 0 and _in_atm_zone((x1, y1, x2, y2), width, height)
+                at_terminal = track_id != 0 and _in_atm_zone((x1, y1, x2, y2), width, height, interaction_region)
                 for face_row in faces:
                     if not usable_face_row(face_row):
                         continue

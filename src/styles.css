@@ -462,7 +462,8 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
 
 .review-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, .82fr); gap: 15px; align-items: start; }
 .candidate-panel { min-height: 480px; }
-.candidate-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.candidate-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.candidate-display-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; color: #586b78; font-size: 12px; flex-wrap: wrap; }
 .person-review-groups { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .person-review-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 4px; border: 1px solid #d7e0e5; border-radius: 9px; background: #f8fafb; }
 .person-review-group .button { border-color: transparent; }
@@ -767,8 +768,6 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
 .dvr-card { padding: 11px 13px; border: 1px solid #e2e7e8; border-radius: 6px; background: #f9faf9; }
 .dvr-card strong { display: block; font-size: 13px; color: #193449; margin-bottom: 4px; }
 .dvr-card span { font-size: 12px; color: #526471; line-height: 1.45; display: block; }
-.threshold-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 6px; font-size: 12.5px; color: #3d5261; }
-.threshold-row input[type="range"] { width: 100%; accent-color: #173954; }
 .manifest-textarea {
   width: 100%; min-height: 102px; padding: 10px 11px; border: 1px solid #d5dde1; border-radius: 6px;
   font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #243947; background: #fbfcfb; resize: vertical;
@@ -990,6 +989,7 @@ button, input, select, textarea { font: inherit; }
   .clip-inspection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .appearance-cue-row { flex-direction: column; }
   .appearance-cue-row > span { justify-content: flex-start; }
+  .candidate-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 960px) {
   .top-nav-inner { padding: 0 18px; }
@@ -1338,4 +1338,32 @@ button, input, select, textarea { font: inherit; }
   .split-login-story .drishti-logo { width: min(100%, 150px); }
   .split-login-story .auth-headline { margin-top: 14px; }
   .split-login .auth-panel { place-items: start center; }
+}
+
+.atm-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 36px);
+  max-width: 1120px;
+  align-items: start;
+}
+.atm-boundary-editor, .atm-record-fields { display: grid; gap: 12px; }
+.atm-boundary-editor > p, .atm-record-fields > p { margin: 0; }
+.atm-camera-preview { position: relative; border-radius: 6px; overflow: hidden; }
+.atm-camera-preview img { display: block; width: 100%; cursor: crosshair; }
+.atm-corner-marker {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #f8b443;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.atm-boundary-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.atm-settings-grid .field-group { margin: 0; }
+.atm-record-fields > button { justify-self: start; }
+@media (max-width: 720px) {
+  .atm-settings-grid { grid-template-columns: minmax(0, 1fr); }
 }

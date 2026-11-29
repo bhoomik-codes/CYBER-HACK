@@ -263,6 +263,8 @@ def _candidate_or_404(candidate_id: str) -> dict:
 
 def _public_candidate(row: dict) -> dict:
     flags = store.json_load(row.get("flags_json"), [])
+    if row.get("image_path") and forensics.has_green_line_artifact(row["image_path"]):
+        flags.append("green line artifact")
     saved_metrics = store.json_load(row.get("metrics_json"), {})
     return {
         "id": row["id"],
@@ -288,6 +290,7 @@ def _public_candidate(row: dict) -> dict:
         "flags": flags,
         "bbox": store.json_load(row.get("bbox_json"), []),
         "reviewStatus": row["review_status"],
+        "searchEligible": _searchable_face(row),
         "note": row["note"],
         "imageUrl": f"/api/candidates/{row['id']}/image",
         "frameUrl": f"/api/candidates/{row['id']}/frame",
@@ -1005,6 +1008,7 @@ async def upload_clip(request: Request, filename: str, camera_id: str = "ATM-01"
         forensics_payload["colorMode"] = await run_in_threadpool(
             forensics.video_color_mode, playable_path, duration, forensics_payload["container"].get("pixFmt", ""),
         )
+        forensics_payload["footagePalette"] = await run_in_threadpool(forensics.footage_palette, playable_path, duration)
         record = {
             "id": clip_id,
             "filename": original[:180],
@@ -1255,6 +1259,43 @@ def delete_clip(clip_id: str) -> dict:
     for crop in crops:
         Path(crop).unlink(missing_ok=True)
     return {"deleted": clip_id, "removedAnalyses": len(analysis_ids)}
+
+
+class ATMDetailsRequest(BaseModel):
+    terminalId: str = Field(default="", max_length=80)
+    location: str = Field(default="", max_length=200)
+    region: tuple[float, float, float, float] | None = None
+    boundary: tuple[float, float, float, float] | None = None
+
+
+@app.patch("/api/clips/{clip_id}/atm-details")
+def save_atm_details(clip_id: str, payload: ATMDetailsRequest) -> dict:
+    for rect in (payload.region, payload.boundary):
+        if rect and not (0 <= rect[0] < rect[2] <= 1 and 0 <= rect[1] < rect[3] <= 1
+                         and rect[2] - rect[0] >= .02 and rect[3] - rect[1] >= .02):
+            raise HTTPException(422, "Choose an ATM boundary at least 2% of the frame in each direction.")
+    return _update_clip_metadata(clip_id, {"atm": payload.model_dump()}, "clip.atm_configured")
+
+
+@app.post("/api/clips/{clip_id}/check-colour")
+def check_clip_colour(clip_id: str) -> dict:
+    clip = _clip_or_404(clip_id)
+    mode = forensics.video_color_mode(Path(clip["path"]), clip["duration"])
+    palette = forensics.footage_palette(Path(clip["path"]), clip["duration"])
+    return _update_clip_metadata(clip_id, {"colorMode": mode, "footagePalette": palette}, "clip.colour_checked")
+
+
+def _update_clip_metadata(clip_id: str, updates: dict, action: str) -> dict:
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT forensics_json FROM clips WHERE id=?", (clip_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Clip no longer available.")
+        metadata = store.json_load(row["forensics_json"], {})
+        metadata.update(updates)
+        db.execute("UPDATE clips SET forensics_json=? WHERE id=?", (json.dumps(metadata), clip_id))
+        store.append_audit(db, action, clip_id, json.dumps(updates), now())
+    return metadata
 
 
 class BankFingerprintRequest(BaseModel):
@@ -1717,12 +1758,14 @@ def candidate_frame(candidate_id: str) -> StreamingResponse:
 
 
 @app.get("/api/candidates/{candidate_id}/enhanced")
-def candidate_enhanced(candidate_id: str, label: int = 1) -> StreamingResponse:
+def candidate_enhanced(candidate_id: str, label: int = 1, single_frame: bool = False) -> StreamingResponse:
     candidate = _candidate_or_404(candidate_id)
     face_bgr = cv2.imread(candidate["image_path"])
     if face_bgr is None:
         raise HTTPException(404, "Candidate face file missing.")
-    face_bgr, sources = analysis.fuse_candidate_frames(candidate, face_bgr)
+    sources = [candidate_id]
+    if not single_frame:
+        face_bgr, sources = analysis.fuse_candidate_frames(candidate, face_bgr)
     fused = len(sources) > 1
     enhanced = forensics.enhance_face_crop(face_bgr, label=bool(label) or fused, fused=fused)
     ok, jpg = cv2.imencode(".jpg", enhanced, [cv2.IMWRITE_JPEG_QUALITY, 94])
@@ -1795,21 +1838,39 @@ def review_candidate(candidate_id: str, payload: ReviewRequest) -> dict:
     return {"id": candidate_id, "status": payload.status, "analysisId": candidate["analysis_id"]}
 
 
+def _searchable_face(candidate: dict) -> bool:
+    flags = set(store.json_load(candidate.get("flags_json"), []))
+    return (candidate["review_status"] != "rejected"
+            and len(store.json_load(candidate.get("descriptor_json"), [])) == 128
+            and not flags.intersection(person_groups.UNRELIABLE_FLAGS))
+
+
 @app.post("/api/search")
 def search_candidate(payload: SearchRequest) -> dict:
     query = _candidate_or_404(payload.candidate_id)
     target = store.json_load(query["descriptor_json"], [])
-    if len(target) != 128:
-        raise HTTPException(422, "This candidate has no searchable descriptor.")
+    if len(target) != 128 or not _searchable_face(query):
+        raise HTTPException(422, "Choose a clear face crop for search. This frame is excluded or has face reliability flags.")
+    source_hash = _clip_or_404(query["clip_id"])["sha256"]
     with store.connect() as db:
         rows = db.execute(
-            """SELECT c.*, clips.filename FROM candidates c JOIN clips ON clips.id=c.clip_id
-               WHERE c.clip_id != ? ORDER BY c.score DESC LIMIT 1000""",
-            (query["clip_id"],),
+            """SELECT c.*, clips.filename, clips.sha256 AS source_hash
+               FROM candidates c JOIN clips ON clips.id=c.clip_id
+               WHERE c.clip_id != ? AND (? = '' OR clips.sha256 != ?)
+                 AND c.review_status != 'rejected' ORDER BY c.score DESC""",
+            (query["clip_id"], source_hash, source_hash),
         ).fetchall()
     matches = []
+    seen = set()
     for row in rows:
         candidate = dict(row)
+        if not _searchable_face(candidate):
+            continue
+        key = (candidate["source_hash"] or candidate["clip_id"],
+               candidate["frame_seconds"], candidate["descriptor_json"])
+        if key in seen:
+            continue
+        seen.add(key)
         vector = store.json_load(candidate["descriptor_json"], [])
         score = analysis.descriptor_similarity(target, vector)
         if score is not None and score >= payload.threshold:

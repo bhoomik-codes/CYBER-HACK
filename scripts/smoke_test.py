@@ -181,9 +181,11 @@ def run() -> None:
             # Synthetic fixture rows exercise the review/search/export routes without real identities.
             second = client.post(
                 "/api/clips?filename=synthetic-atm-2.mp4&camera_id=ATM-03",
-                content=fixture.read_bytes(),
+                # A valid MP4 free box gives this synthetic source a distinct hash.
+                content=fixture.read_bytes() + bytes.fromhex("0000000866726565"),
                 headers=headers,
             ).json()
+            assert second["sha256"] != clip["sha256"]
             second_analysis = uuid.uuid4().hex
             stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
             image_path = Path(temp) / "synthetic-crop.jpg"

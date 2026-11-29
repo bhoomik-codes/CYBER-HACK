@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -179,7 +180,63 @@ def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
                         break
         finally:
             cap.release()
+    if decoded < 3:
+        for fraction in (0.05, 0.5, 0.9):
+            try:
+                result = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-protocol_whitelist", "file,pipe",
+                     "-ss", str(max(0, duration * fraction)), "-i", str(path),
+                     "-frames:v", "1", "-vf", "scale=160:90", "-pix_fmt", "bgr24",
+                     "-f", "rawvideo", "pipe:1"],
+                    capture_output=True, timeout=8, check=True,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if len(result.stdout) == 160 * 90 * 3:
+                decoded += 1
+                if has_chroma(np.frombuffer(result.stdout, dtype=np.uint8).reshape(90, 160, 3)):
+                    return "color"
     return "grayscale" if decoded >= 3 else "unknown"
+
+
+@lru_cache(maxsize=4096)
+def has_green_line_artifact(image_path: str) -> bool:
+    """Detect a narrow neon-green stripe that persists down most of the crop."""
+    frame = cv2.imread(image_path)
+    if frame is None or min(frame.shape[:2]) < 12:
+        return False
+    blue, green, red = (channel.astype(np.int16) for channel in cv2.split(frame))
+    neon = (green >= 125) & (green - red >= 55) & (green - blue >= 55)
+    columns = neon.mean(axis=0)
+    persistent = int(np.count_nonzero(columns >= .72))
+    return 0 < persistent <= max(2, round(frame.shape[1] * .1))
+
+
+def footage_palette(path: Path, duration: float) -> list[str]:
+    """Summarize visible colours across the whole frame at several clip times."""
+    names = ("Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Brown", "Gray", "White", "Black")
+    counts = np.zeros(len(names), dtype=np.int64)
+    cap = cv2.VideoCapture(str(path))
+    try:
+        for fraction in (0, .1, .25, .5, .75, .9, .98):
+            if not seek_video_frame(cap, duration * fraction):
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                continue
+            small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+            hue, sat, value = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
+            labels = np.digitize(hue, [8, 22, 38, 80, 100, 135, 170])
+            labels[labels == 7] = 0
+            labels[(hue >= 8) & (hue < 28) & (value < 150)] = 7
+            labels[sat < 38] = 8
+            labels[(sat < 38) & (value >= 190)] = 9
+            labels[value < 48] = 10
+            counts += np.bincount(labels.ravel(), minlength=len(names))
+    finally:
+        cap.release()
+    total = counts.sum()
+    return [names[index] for index in np.argsort(-counts)[:4] if total and counts[index] >= total * .05]
 
 
 def appearance_cue(frame: np.ndarray, box, color_mode: str) -> dict:

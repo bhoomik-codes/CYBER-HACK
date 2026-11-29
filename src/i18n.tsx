@@ -193,6 +193,8 @@ const translations: Record<string, [string, string]> = {
   'Download enhanced review image': ['बेहतर समीक्षा छवि डाउनलोड करें', 'Enhanced review image download karein'],
   'Download best image': ['सबसे अच्छी छवि डाउनलोड करें', 'Best image download karein'],
   'All candidates': ['सभी उम्मीदवार', 'Saare candidates'],
+  'Show all extracted frames': ['सभी निकाले गए फ़्रेम दिखाएँ', 'Saare nikale gaye frames dikhayein'],
+  'Show representative frames': ['चुने हुए प्रतिनिधि फ़्रेम दिखाएँ', 'Representative frames dikhayein'],
   'Best face from 4–5 frames': ['4–5 फ़्रेम से सर्वोत्तम चेहरा', '4–5 frames se best face'],
   'Choose four or five frames of the same person from one clip or several clips. Pick one person track per clip.': ['एक या अधिक वीडियो से एक ही व्यक्ति के चार या पाँच फ़्रेम चुनें। हर वीडियो से एक ही ट्रैक चुनें।', 'Ek ya zyada clips se same person ke 4–5 frames chunein. Har clip se ek person track select karein.'],
   'I confirm these frames show the same person.': ['मैं पुष्टि करता/करती हूँ कि इन फ़्रेमों में वही व्यक्ति है।', 'Main confirm karta/karti hoon ki in frames mein wahi person hai.'],
