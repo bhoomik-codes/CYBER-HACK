@@ -1,3 +1,19 @@
+export type ClipVisibility = {
+  state: 'not scheduled' | 'queued' | 'running' | 'complete' | 'unavailable';
+  sampled?: number;
+  possibleCover?: boolean;
+  reason?: string;
+  elapsedSeconds?: number;
+  sourceSha256?: string;
+  analyzedSha256?: string;
+  model?: { name: string; version: string; weightsSha256: string };
+  frames?: {
+    requestedFrame: number; decodedFrame: number | null; seconds: number | null;
+    status: string; possibleCover?: boolean; visibility: Record<string, string>;
+    pose?: { pitch: number; yaw: number; roll: number };
+  }[];
+};
+
 export type ClipForensics = {
   container?: {
     probed?: boolean;
@@ -431,6 +447,7 @@ export const api = {
   health: () => request<Health>('/health'),
   dvrGuidance: () => request<{ supportedExtensions: string[]; guidance: { vendor: string; steps: string }[] }>('/dvr-guidance'),
   overview: () => request<{ clips: number; analyses: number; candidates: number; pending: number }>('/overview'),
+  clipVisibility: (id: string) => request<ClipVisibility>(`/clips/${encodeURIComponent(id)}/visibility`),
   clips: () => request<Clip[]>('/clips'),
   cameras: () => request<CameraSlot[]>('/cameras'),
   analyses: () => request<Analysis[]>('/analyses'),

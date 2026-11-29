@@ -41,6 +41,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Image as ReportImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
 
+from backend.face_visibility import visibility_jobs
 from backend import analysis, auth, blockchain, forensics, geometry_analysis, person_groups, store, streams
 from backend.face_enhancement import enhance, enhance_nearby, quality
 from backend.security import encrypt_snapshot, sign_manifest, verify_manifest
@@ -1037,6 +1038,7 @@ async def upload_clip(request: Request, filename: str, camera_id: str = "ATM-01"
                 logging.getLogger(__name__).exception("Could not retire replaced clip %s", replace_clip_id)
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).exception("Could not retire replaced clip %s", replace_clip_id)
+    visibility_jobs.queue(record)
     return _public_clip(record)
 
 
@@ -1181,6 +1183,12 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
     }, headers={"Cache-Control": "private, no-store"})
 
 
+@app.get("/api/clips/{clip_id}/visibility")
+def clip_visibility(clip_id: str) -> dict:
+    _clip_or_404(clip_id)
+    return visibility_jobs.get(clip_id)
+
+
 @app.get("/api/clips/{clip_id}/video")
 def clip_video(clip_id: str) -> FileResponse:
     clip = _clip_or_404(clip_id)
@@ -1211,6 +1219,7 @@ def clip_poster(clip_id: str) -> StreamingResponse:
 @app.delete("/api/clips/{clip_id}")
 def delete_clip(clip_id: str) -> dict:
     clip = _clip_or_404(clip_id)
+    visibility_jobs.remove(clip_id)
     with store.connect() as db:
         crops = [row[0] for row in db.execute("SELECT image_path FROM candidates WHERE clip_id=?", (clip_id,))]
         analysis_ids = [row[0] for row in db.execute("SELECT id FROM analyses WHERE clip_id=?", (clip_id,))]

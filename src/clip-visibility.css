@@ -1,0 +1,13 @@
+.clip-visibility-page { color: #eaf0f8; background: #101a29; padding: clamp(16px, 3vw, 32px); border-radius: 12px; }
+.clip-visibility-page h2 { margin: 0 0 14px; font-size: 1.05rem; }
+.clip-visibility-page p { color: #c0ccdc; }
+.clip-visibility-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; }
+.clip-visibility-columns > section, .clip-visibility-provenance { background: #192637; padding: 16px; border: 1px solid #344455; border-radius: 8px; }
+.clip-visibility-page label, .clip-visibility-page dl > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 9px 0; }
+.clip-visibility-page dd { margin: 0; text-align: right; }
+.clip-visibility-timeline { display: grid; gap: 6px; margin-top: 10px; }
+.clip-visibility-timeline button, .clip-visibility-page select { background: #223247; color: #eaf0f8; border: 1px solid #516577; padding: 7px; border-radius: 4px; }
+.clip-visibility-timeline button[aria-pressed=true] { border-color: #62c496; }
+.clip-visibility-provenance { margin-top: 16px; }
+.clip-visibility-provenance code { overflow-wrap: anywhere; }
+@media (max-width: 950px) { .clip-visibility-columns { grid-template-columns: 1fr; } }

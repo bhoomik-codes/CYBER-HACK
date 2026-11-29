@@ -1,3 +1,4 @@
+import ClipVisibilityPanel, { useClipVisibility } from './ClipVisibility';
 import LoginHeadline from './LoginHeadline';
 import Logo from './Logo';
 import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
@@ -20,7 +21,7 @@ import {
   LiveEvidenceResponse, LiveEvidenceSubject, LiveIncident, ReportsData, SecurityOverview, StreamDetection, StreamsResponse, WatchlistEntry,
 } from './api';
 
-type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'accounts' | 'security';
+type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
@@ -33,6 +34,7 @@ const pageCopy: Record<Page, { title: string; subtitle: string }> = {
   reports: { title: 'Reports & analytics', subtitle: 'Forensic metrics, reliability flags, and 4-stream person detection telemetry.' },
   audit: { title: 'Audit trail', subtitle: 'Tamper-evident hash-linked operator actions and surveillance alerts.' },
   review: { title: 'Review face pictures', subtitle: 'Choose a picture to check it against the original video.' },
+  visibility: { title: 'CCTV visibility screening', subtitle: 'Review sampled frames and possible covering cues.' },
   geometry: { title: '3D facial geometry & occlusion research', subtitle: 'Inspect source-linked facial observations, time alignment, and analysis limits.' },
   accounts: { title: 'Access control', subtitle: 'Approve local investigator accounts and revoke access.' },
   security: { title: 'Security center', subtitle: 'Database health, SHA-256 sweeps, AES-256-GCM backups, and manifest seal verification.' },
@@ -80,6 +82,16 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
   const { language, setLanguage, t } = useLocale();
   const [page, setPage] = useState<Page>('desk');
   const [clips, setClips] = useState<Clip[]>([]);
+  const latestClipId = clips[0]?.id ?? '';
+  const { data: latestVisibility } = useClipVisibility(latestClipId);
+  const reviewedVisibility = useRef('');
+  useEffect(() => {
+    if (latestVisibility?.possibleCover && reviewedVisibility.current !== latestClipId) {
+      reviewedVisibility.current = latestClipId;
+      setPage('visibility');
+    }
+  }, [latestClipId, latestVisibility]);
+
   const [cameras, setCameras] = useState<CameraSlot[]>([]);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -218,6 +230,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           <NavItem active={page === 'intel'} label="Case history" icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'reports'} label="Reports" icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'audit'} label="Activity log" icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'visibility'} label="CCTV visibility" icon={<Eye size={15} />} onClick={() => { setPage('visibility'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'geometry'} label="Geometry & occlusion" icon={<Eye size={15} />} onClick={() => { setPage('geometry'); setSmallNavOpen(false); }} />
           {user.role === 'administrator' && <NavItem active={page === 'accounts'} label="Manage accounts" icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
           {user.role === 'administrator' && <NavItem active={page === 'security'} label="Security" icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
@@ -323,6 +336,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
             />
           )}
           {page === 'review' && <Review analysisId={selectedAnalysisId} analysisSummary={selectedAnalysis} canAnchor={user.role === 'administrator'} onOpenSearch={openSearch} onToast={setToast} onRefresh={refresh} />}
+          {page === 'visibility' && <section className="clip-visibility-page"><ClipVisibilityPanel clips={clips} /></section>}
           {page === 'geometry' && <GeometryResearch analyses={analyses} analysisId={selectedAnalysisId} onSelect={setSelectedAnalysisId} />}
           {page === 'search' && <SearchWorkspace analyses={analyses} candidateId={selectedCandidateId} onCandidateChange={setSelectedCandidateId} onReview={openReview} />}
           {page === 'reports' && <Reports data={reportData} analyses={analyses} events={events} />}
