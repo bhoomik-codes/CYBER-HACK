@@ -1,14 +1,5 @@
-async function start() {
-  const path = window.location.pathname;
-  if (path.startsWith('/security-portal')) {
-    await import('./SecurityEntry');
-  } else if (path === '/guide' || path.startsWith('/guide/')) {
-    window.history.replaceState({}, '', '/');
-    await import('./LegacyEntry');
-  } else if (path.startsWith('/legacy')) {
-    await import('./LegacyEntry');
-  } else {
-    await import('./LegacyEntry');
-  }
+const oldPaths = ['/guide', '/legacy', '/security-portal', '/tools'];
+if (oldPaths.some((path) => window.location.pathname === path || window.location.pathname.startsWith(`${path}/`))) {
+  window.history.replaceState({}, '', `/${window.location.search}${window.location.hash}`);
 }
-void start();
+void import('./LegacyEntry');

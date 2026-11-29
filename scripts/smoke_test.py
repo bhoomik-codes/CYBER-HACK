@@ -122,10 +122,14 @@ def run() -> None:
             assert client.get(clip["videoUrl"]).headers["content-type"].startswith("video/mp4")
             assert client.get(clip["videoUrl"]).headers["cache-control"] == "no-store"
             assert clip["sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
+            original_download = client.get(clip["originalUrl"])
+            assert original_download.status_code == 200 and original_download.content == fixture.read_bytes()
             assert client.get(clip["posterUrl"]).status_code == 200
             with store.connect() as db:
-                playable_path = Path(db.execute("SELECT path FROM clips WHERE id=?", (clip["id"],)).fetchone()[0])
+                media_row = db.execute("SELECT path,source_path FROM clips WHERE id=?", (clip["id"],)).fetchone()
+                playable_path, source_path = Path(media_row["path"]), Path(media_row["source_path"])
             original_bytes = playable_path.read_bytes()
+            original_source_bytes = source_path.read_bytes()
             assert client.get(f"/api/clips/{clip['id']}/integrity").json()["verified"] is True
             playable_path.write_bytes(original_bytes + b"tamper")
             assert client.get(f"/api/clips/{clip['id']}/integrity").json()["verified"] is False
@@ -137,6 +141,22 @@ def run() -> None:
             sweep = client.post("/api/security/evidence-check", headers={"X-CSRF-Token": csrf}, json={})
             assert sweep.status_code == 200 and sweep.json()["checked"] == 1 and sweep.json()["verified"] == 1
 
+            unverified_block = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={"clip_id": clip["id"], "transaction_time": "00:00:04"})
+            assert unverified_block.status_code == 409
+            unverified_record = client.post(f"/api/clips/{clip['id']}/bank-fingerprint", headers={"X-CSRF-Token": csrf}, json={"sha256": ""})
+            assert unverified_record.status_code == 200 and unverified_record.json()["bankFingerprint"]["status"] == "unverified"
+            invalid_unverified_scan = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={"clip_id": clip["id"], "transaction_time": "99:99:99", "allow_unverified": True})
+            assert invalid_unverified_scan.status_code == 422
+            mismatch = client.post(f"/api/clips/{clip['id']}/bank-fingerprint", headers={"X-CSRF-Token": csrf}, json={"sha256": "0" * 64})
+            assert mismatch.status_code == 200 and mismatch.json()["bankFingerprint"]["status"] == "mismatch"
+            mismatch_block = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={"clip_id": clip["id"], "transaction_time": "00:00:04", "allow_unverified": True})
+            assert mismatch_block.status_code == 409
+            verified = client.post(f"/api/clips/{clip['id']}/bank-fingerprint", headers={"X-CSRF-Token": csrf}, json={"sha256": clip["sha256"]})
+            assert verified.status_code == 200 and verified.json()["bankFingerprint"]["status"] == "match"
+            source_path.write_bytes(original_source_bytes + b"source tamper")
+            source_tamper_block = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={"clip_id": clip["id"], "transaction_time": "00:00:04"})
+            assert source_tamper_block.status_code == 409
+            source_path.write_bytes(original_source_bytes)
             bad_time = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={"clip_id": clip["id"], "transaction_time": "99:99:99"})
             assert bad_time.status_code == 422
             created = client.post("/api/analyses", headers={"X-CSRF-Token": csrf}, json={
@@ -161,9 +181,11 @@ def run() -> None:
             # Synthetic fixture rows exercise the review/search/export routes without real identities.
             second = client.post(
                 "/api/clips?filename=synthetic-atm-2.mp4&camera_id=ATM-03",
-                content=fixture.read_bytes(),
+                # A valid MP4 free box gives this synthetic source a distinct hash.
+                content=fixture.read_bytes() + bytes.fromhex("0000000866726565"),
                 headers=headers,
             ).json()
+            assert second["sha256"] != clip["sha256"]
             second_analysis = uuid.uuid4().hex
             stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
             image_path = Path(temp) / "synthetic-crop.jpg"

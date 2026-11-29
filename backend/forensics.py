@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -131,6 +132,138 @@ def probe_video_container(path: Path) -> dict[str, Any]:
         "encoderTag": encoder or "Not specified",
         "cues": cues,
     }
+
+
+def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
+    decoded = 0
+    def has_chroma(frame: np.ndarray) -> bool:
+        small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+        return float(((small.max(axis=2) - small.min(axis=2)) >= 12).mean()) >= .005
+
+    cap = cv2.VideoCapture(str(path))
+    try:
+        for fraction in (0, .1, .25, .5, .75, .9, .98):
+            if not seek_video_frame(cap, duration * fraction):
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                continue
+            decoded += 1
+            if has_chroma(frame):
+                return "color"
+    finally:
+        cap.release()
+
+    # Some VFR/MOV exports report timestamps that OpenCV cannot seek to reliably.
+    # Retry with a bounded sequential decode so those clips are not left "unknown"
+    # merely because random seeking failed. Only seven sampled frames are retained.
+    if decoded < 3 and duration > 0:
+        cap = cv2.VideoCapture(str(path))
+        try:
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            if fps > 0 and frame_count > 0:
+                targets = sorted({min(frame_count - 1, max(0, round(fps * duration * part))) for part in (0, .1, .25, .5, .75, .9, .98)})
+                target_index = 0
+                for index in range(targets[-1] + 1):
+                    if not cap.grab():
+                        break
+                    if index != targets[target_index]:
+                        continue
+                    ok, frame = cap.retrieve()
+                    if ok and frame is not None:
+                        decoded += 1
+                        if has_chroma(frame):
+                            return "color"
+                    target_index += 1
+                    if target_index >= len(targets):
+                        break
+        finally:
+            cap.release()
+    if decoded < 3:
+        for fraction in (0.05, 0.5, 0.9):
+            try:
+                result = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-protocol_whitelist", "file,pipe",
+                     "-ss", str(max(0, duration * fraction)), "-i", str(path),
+                     "-frames:v", "1", "-vf", "scale=160:90", "-pix_fmt", "bgr24",
+                     "-f", "rawvideo", "pipe:1"],
+                    capture_output=True, timeout=8, check=True,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if len(result.stdout) == 160 * 90 * 3:
+                decoded += 1
+                if has_chroma(np.frombuffer(result.stdout, dtype=np.uint8).reshape(90, 160, 3)):
+                    return "color"
+    return "grayscale" if decoded >= 3 else "unknown"
+
+
+@lru_cache(maxsize=4096)
+def has_green_line_artifact(image_path: str) -> bool:
+    """Detect a narrow neon-green stripe that persists down most of the crop."""
+    frame = cv2.imread(image_path)
+    if frame is None or min(frame.shape[:2]) < 12:
+        return False
+    blue, green, red = (channel.astype(np.int16) for channel in cv2.split(frame))
+    neon = (green >= 125) & (green - red >= 55) & (green - blue >= 55)
+    columns = neon.mean(axis=0)
+    persistent = int(np.count_nonzero(columns >= .72))
+    return 0 < persistent <= max(2, round(frame.shape[1] * .1))
+
+
+def footage_palette(path: Path, duration: float) -> list[str]:
+    """Summarize visible colours across the whole frame at several clip times."""
+    names = ("Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Brown", "Gray", "White", "Black")
+    counts = np.zeros(len(names), dtype=np.int64)
+    cap = cv2.VideoCapture(str(path))
+    try:
+        for fraction in (0, .1, .25, .5, .75, .9, .98):
+            if not seek_video_frame(cap, duration * fraction):
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                continue
+            small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+            hue, sat, value = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
+            labels = np.digitize(hue, [8, 22, 38, 80, 100, 135, 170])
+            labels[labels == 7] = 0
+            labels[(hue >= 8) & (hue < 28) & (value < 150)] = 7
+            labels[sat < 38] = 8
+            labels[(sat < 38) & (value >= 190)] = 9
+            labels[value < 48] = 10
+            counts += np.bincount(labels.ravel(), minlength=len(names))
+    finally:
+        cap.release()
+    total = counts.sum()
+    return [names[index] for index in np.argsort(-counts)[:4] if total and counts[index] >= total * .05]
+
+
+def appearance_cue(frame: np.ndarray, box, color_mode: str) -> dict:
+    height, width = frame.shape[:2]
+    x1, y1, x2, y2 = map(int, box[:4])
+    w, h = x2 - x1, y2 - y1
+    if not (0 < x1 < x2 < width and 0 < y1 < y2 < height and w >= 24 and h >= 80 and h >= 1.6 * w):
+        return {}
+    colors = {}
+    if color_mode == "color":
+        for name, top, bottom in (("Upper clothing", .25, .48), ("Trousers", .58, .79), ("Footwear area", .91, .98)):
+            region = frame[y1 + int(top * h):y1 + int(bottom * h), x1 + int(.3 * w):x1 + int(.7 * w)]
+            hsv = cv2.cvtColor(cv2.resize(region, (24, 24), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
+            hue, sat, value = cv2.split(hsv)
+            palette = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "brown", "gray", "white", "black")
+            labels = np.zeros(hue.shape, np.uint8)
+            for index, low, high in ((1, 8, 22), (2, 22, 38), (3, 38, 80), (4, 80, 100), (5, 100, 135), (6, 135, 170)):
+                labels[(hue >= low) & (hue < high)] = index
+            labels[(hue >= 8) & (hue < 28) & (value < 150)] = 7
+            labels[sat < 38] = 8
+            labels[(sat < 38) & (value >= 190)] = 9
+            labels[value < 48] = 10
+            counts = np.bincount(labels.ravel(), minlength=len(palette))
+            index = int(counts.argmax())
+            if counts[index] >= labels.size * .55:
+                colors[name] = palette[index]
+    return {"boxRatio": round(w / h, 2), "colors": colors}
 
 
 def check_frame_continuity(path: Path, max_samples: int = 48) -> dict[str, Any]:

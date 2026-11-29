@@ -131,6 +131,48 @@ function FaceResult({ result, sources }: { result: FaceEnhancement; sources: Ana
   );
 }
 
+const enhancementFlags = new Set([
+  'low resolution', 'low face confidence', 'partial face', 'possible mask', 'possible helmet', 'possible cap / headgear',
+]);
+
+export function compareReviewFrames(a: Candidate, b: Candidate) {
+  const rank = (frame: Candidate) => frame.score + (frame.metrics.pose || 0) * .12
+    - frame.flags.reduce((penalty, flag) => penalty + (enhancementFlags.has(flag) ? 12 : flag === 'turned face' ? 10 : 0), 0);
+  return Number(a.flags.includes('green line artifact')) - Number(b.flags.includes('green line artifact'))
+    || Number(b.flags.every((flag) => !enhancementFlags.has(flag)))
+    - Number(a.flags.every((flag) => !enhancementFlags.has(flag)))
+    || rank(b) - rank(a) || a.time - b.time || a.id.localeCompare(b.id);
+}
+
+export function SelectedBestPicture({ frame }: { frame: Candidate }) {
+  const [stage, setStage] = useState<'choose' | 'extracted' | 'enhanced'>('choose');
+  const enhancedUrl = `${frame.enhancedUrl}?single_frame=true`;
+  if (frame.reviewStatus === 'rejected') return null;
+  return <section className="track-face-picture" aria-label="Best picture">
+    <h3>Best picture for this group</h3>
+    <p>Top-ranked shortlisted frame · {frame.timeLabel} · {Math.round(frame.score)}/100</p>
+    {stage === 'choose' ? <button type="button" className="button button-primary" onClick={() => setStage('extracted')}>
+      Extract best picture from shortlist
+    </button> : <>
+      <div className="face-result-comparison">
+        <figure>
+          <img src={frame.imageUrl} alt="Original best picture from the shortlist" />
+          <figcaption>Original best picture · {frame.timeLabel}</figcaption>
+        </figure>
+        {stage === 'enhanced' && <figure>
+          <img src={enhancedUrl} alt="Enhanced version of the same best picture" />
+          <figcaption>Enhanced best picture · review only</figcaption>
+        </figure>}
+      </div>
+      <a className="button button-outline button-compact" href={frame.imageUrl} download="drishti-best-original.jpg">Download original crop</a>{' '}
+      {stage === 'extracted' ? <button type="button" className="button button-primary" onClick={() => setStage('enhanced')}>
+        Enhance best picture
+      </button> : <a className="button button-outline button-compact" href={enhancedUrl} download="drishti-best-enhanced.jpg">Download enhanced picture</a>}
+      {frame.flags.some((flag) => enhancementFlags.has(flag) || flag === 'green line artifact') && <p>Limited source detail. Check the original crop when reviewing the enhancement.</p>}
+    </>}
+  </section>;
+}
+
 export function TrackFacePicture({ analysis, frames, personGroup, onResult }: { analysis: Analysis; frames: Candidate[]; personGroup?: PersonReviewGroup; onResult?: (result: FaceEnhancement) => void }) {
   const { t } = useLocale();
   const [confirmed, setConfirmed] = useState(false);
@@ -189,6 +231,7 @@ export function TrackFacePicture({ analysis, frames, personGroup, onResult }: { 
           <span>{bestFrame.flags.join(' · ')}. {t('Enlarging this frame may create misleading detail, including eyewear. Review the original video instead.')}</span>
         </div> : <figure><img src={bestFrame.enhancedUrl} alt="Drishti locally enhanced face crop" /><figcaption>{t('Locally enhanced crop | review only')}</figcaption></figure>}
       </div>
+      <a className="button button-outline button-compact" href={bestFrame.imageUrl} download={`drishti-best-frame-${bestFrame.timeLabel.replace(/:/g, '-')}.jpg`}>{t('Download best image')}</a>
       {!enhancementLimited && <a className="button button-outline button-compact" href={bestFrame.enhancedUrl} download={`drishti-track-${track}-enhanced.jpg`}>{t('Download enhanced review image')}</a>}
       <p>{t('Glasses, masks, and clothing are not reliably classified here. Enhancement can also alter fine detail; verify observations against the unedited original video.')}</p>
       <details className="source-frame-disclosure">

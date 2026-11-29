@@ -10,11 +10,14 @@ const phrases = [
 const hinglish = phrases[2];
 const motionQuery = '(prefers-reduced-motion: reduce)';
 const initialFrame = { index: 0, length: 0 };
-const sequence = typeof Intl.Segmenter === 'function' ? phrases.map((phrase) => {
-  const segmenter = new Intl.Segmenter(phrase.lang, { granularity: 'grapheme' });
-  const graphemes = Array.from(segmenter.segment(phrase.prefix + phrase.accent + phrase.suffix), ({ segment }) => segment);
+const sequence = phrases.map((phrase) => {
+  const text = phrase.prefix + phrase.accent + phrase.suffix;
+  // Older browsers can type Latin scripts without splitting Devanagari clusters.
+  const graphemes = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(phrase.lang, { granularity: 'grapheme' }).segment(text), ({ segment }) => segment)
+    : phrase.lang === 'hi' ? [text] : Array.from(text);
   return { ...phrase, graphemes };
-}) : null;
+});
 
 function randomDelay(min: number, max: number) {
   return min + Math.random() * (max - min);
@@ -22,12 +25,15 @@ function randomDelay(min: number, max: number) {
 
 export default function LoginHeadline() {
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia(motionQuery).matches);
+  const [playAnimation, setPlayAnimation] = useState(false);
+  const animate = !reducedMotion || playAnimation;
   const [frame, setFrame] = useState(initialFrame);
 
   useEffect(() => {
     const preference = window.matchMedia(motionQuery);
     function updatePreference() {
       setFrame(initialFrame);
+      setPlayAnimation(false);
       setReducedMotion(preference.matches);
     }
     preference.addEventListener('change', updatePreference);
@@ -35,7 +41,7 @@ export default function LoginHeadline() {
   }, []);
 
   useEffect(() => {
-    if (reducedMotion || !sequence) return;
+    if (!animate) return;
     const lines = sequence;
     let index = 0;
     let length = 0;
@@ -64,20 +70,25 @@ export default function LoginHeadline() {
     }
 
     return () => window.clearTimeout(timer);
-  }, [reducedMotion]);
+  }, [animate]);
 
-  const phrase = reducedMotion ? undefined : sequence?.[frame.index];
+  const phrase = animate ? sequence[frame.index] : undefined;
   const visible = phrase ?? hinglish;
   const shown = phrase ? phrase.graphemes.slice(0, frame.length).join('') : hinglish.accent + hinglish.suffix;
   const accentStart = visible.prefix.length;
   const accentEnd = accentStart + visible.accent.length;
 
-  return <h1 className="auth-headline" aria-label={hinglish.accent + hinglish.suffix} lang={hinglish.lang}>
+  return <><h1 className="auth-headline" aria-label={hinglish.accent + hinglish.suffix} lang={hinglish.lang}>
     {phrases.map(({ lang, prefix, accent, suffix }) => (
       <span key={lang} className="auth-headline-measure" lang={lang} aria-hidden="true">{prefix}{accent}{suffix}</span>
     ))}
     <span className={phrase ? 'auth-headline-text auth-headline-enter' : 'auth-headline-text'} lang={visible.lang} aria-hidden="true">
       {shown.slice(0, accentStart)}<span className="auth-headline-accent">{shown.slice(accentStart, accentEnd)}</span>{shown.slice(accentEnd)}{phrase && <span className="auth-headline-cursor" />}
     </span>
-  </h1>;
+  </h1>
+    {reducedMotion && <button className="button button-outline button-compact" type="button" onClick={() => {
+      setFrame(initialFrame);
+      setPlayAnimation((playing) => !playing);
+    }}>{playAnimation ? 'Stop typing animation' : 'Play typing animation'}</button>}
+  </>;
 }

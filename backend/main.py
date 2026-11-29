@@ -22,9 +22,10 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import cv2
 from fastapi import FastAPI, HTTPException, Request
@@ -41,6 +42,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Image as ReportImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
 
+from backend.face_visibility import visibility_jobs
 from backend import analysis, auth, blockchain, forensics, geometry_analysis, person_groups, store, streams
 from backend.face_enhancement import enhance, enhance_nearby, quality
 from backend.security import encrypt_snapshot, sign_manifest, verify_manifest
@@ -85,9 +87,11 @@ def shutdown() -> None:
 @asynccontextmanager
 async def lifespan(_application: FastAPI):
     startup()
+    visibility_jobs.start()
     try:
         yield
     finally:
+        visibility_jobs.shutdown()
         shutdown()
 
 
@@ -97,7 +101,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=LOCAL_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-Requested-With"],
 )
 
@@ -259,6 +263,8 @@ def _candidate_or_404(candidate_id: str) -> dict:
 
 def _public_candidate(row: dict) -> dict:
     flags = store.json_load(row.get("flags_json"), [])
+    if row.get("image_path") and forensics.has_green_line_artifact(row["image_path"]):
+        flags.append("green line artifact")
     saved_metrics = store.json_load(row.get("metrics_json"), {})
     return {
         "id": row["id"],
@@ -284,6 +290,7 @@ def _public_candidate(row: dict) -> dict:
         "flags": flags,
         "bbox": store.json_load(row.get("bbox_json"), []),
         "reviewStatus": row["review_status"],
+        "searchEligible": _searchable_face(row),
         "note": row["note"],
         "imageUrl": f"/api/candidates/{row['id']}/image",
         "frameUrl": f"/api/candidates/{row['id']}/frame",
@@ -312,6 +319,7 @@ def _public_clip(r: dict) -> dict:
         "uploadedAt": r["uploaded_at"],
         "videoUrl": f"/api/clips/{r['id']}/video",
         "posterUrl": f"/api/clips/{r['id']}/poster",
+        "originalUrl": f"/api/clips/{r['id']}/original",
     }
 
 
@@ -331,7 +339,11 @@ def _ingest_local_file(source_file: Path, original_name: str, camera_id: str, co
     analysis_digest = _file_sha256(playable_path)
     probe_data = forensics.probe_video_container(path)
     continuity = forensics.check_frame_continuity(playable_path)
-    forensics_payload = {"container": probe_data, "continuity": continuity}
+    forensics_payload = {
+        "container": probe_data,
+        "continuity": continuity,
+        "colorMode": forensics.video_color_mode(playable_path, duration, probe_data.get("pixFmt", "")),
+    }
 
     record = {
         "id": clip_id,
@@ -376,8 +388,10 @@ class AnalysisRequest(BaseModel):
     clip_start_time: str = Field(default="", max_length=35)
     transaction_ref: str = Field(default="", max_length=40)
     case_ref: str = Field(default="", max_length=40)
-    window_seconds: int = Field(default=30, ge=5, le=300)
+    window_seconds: int = Field(default=30, ge=5, le=1800)
     quick_scan: bool = False
+    allow_unverified: bool = False
+    time_zone: str = Field(default="", max_length=64)
 
 
 class ReviewRequest(BaseModel):
@@ -991,6 +1005,10 @@ async def upload_clip(request: Request, filename: str, camera_id: str = "ATM-01"
             "container": await run_in_threadpool(forensics.probe_video_container, path),
             "continuity": await run_in_threadpool(forensics.check_frame_continuity, playable_path),
         }
+        forensics_payload["colorMode"] = await run_in_threadpool(
+            forensics.video_color_mode, playable_path, duration, forensics_payload["container"].get("pixFmt", ""),
+        )
+        forensics_payload["footagePalette"] = await run_in_threadpool(forensics.footage_palette, playable_path, duration)
         record = {
             "id": clip_id,
             "filename": original[:180],
@@ -1037,6 +1055,7 @@ async def upload_clip(request: Request, filename: str, camera_id: str = "ATM-01"
                 logging.getLogger(__name__).exception("Could not retire replaced clip %s", replace_clip_id)
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).exception("Could not retire replaced clip %s", replace_clip_id)
+    visibility_jobs.queue(record)
     return _public_clip(record)
 
 
@@ -1181,6 +1200,12 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
     }, headers={"Cache-Control": "private, no-store"})
 
 
+@app.get("/api/clips/{clip_id}/visibility")
+def clip_visibility(clip_id: str) -> dict:
+    _clip_or_404(clip_id)
+    return visibility_jobs.get(clip_id)
+
+
 @app.get("/api/clips/{clip_id}/video")
 def clip_video(clip_id: str) -> FileResponse:
     clip = _clip_or_404(clip_id)
@@ -1192,6 +1217,15 @@ def clip_video(clip_id: str) -> FileResponse:
         content_disposition_type="inline",
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )
+
+
+@app.get("/api/clips/{clip_id}/original")
+def clip_original(clip_id: str) -> FileResponse:
+    clip = _clip_or_404(clip_id)
+    source = Path(clip["source_path"] or clip["path"])
+    if not source.is_file():
+        raise HTTPException(404, "Original uploaded footage is unavailable.")
+    return FileResponse(source, filename=clip["filename"], media_type="application/octet-stream")
 
 
 @app.get("/api/clips/{clip_id}/poster")
@@ -1211,6 +1245,7 @@ def clip_poster(clip_id: str) -> StreamingResponse:
 @app.delete("/api/clips/{clip_id}")
 def delete_clip(clip_id: str) -> dict:
     clip = _clip_or_404(clip_id)
+    visibility_jobs.remove(clip_id)
     with store.connect() as db:
         crops = [row[0] for row in db.execute("SELECT image_path FROM candidates WHERE clip_id=?", (clip_id,))]
         analysis_ids = [row[0] for row in db.execute("SELECT id FROM analyses WHERE clip_id=?", (clip_id,))]
@@ -1224,6 +1259,88 @@ def delete_clip(clip_id: str) -> dict:
     for crop in crops:
         Path(crop).unlink(missing_ok=True)
     return {"deleted": clip_id, "removedAnalyses": len(analysis_ids)}
+
+
+class ATMDetailsRequest(BaseModel):
+    terminalId: str = Field(default="", max_length=80)
+    location: str = Field(default="", max_length=200)
+    region: tuple[float, float, float, float] | None = None
+    boundary: tuple[float, float, float, float] | None = None
+
+
+@app.patch("/api/clips/{clip_id}/atm-details")
+def save_atm_details(clip_id: str, payload: ATMDetailsRequest) -> dict:
+    for rect in (payload.region, payload.boundary):
+        if rect and not (0 <= rect[0] < rect[2] <= 1 and 0 <= rect[1] < rect[3] <= 1
+                         and rect[2] - rect[0] >= .02 and rect[3] - rect[1] >= .02):
+            raise HTTPException(422, "Choose an ATM boundary at least 2% of the frame in each direction.")
+    return _update_clip_metadata(clip_id, {"atm": payload.model_dump()}, "clip.atm_configured")
+
+
+@app.post("/api/clips/{clip_id}/check-colour")
+def check_clip_colour(clip_id: str) -> dict:
+    clip = _clip_or_404(clip_id)
+    mode = forensics.video_color_mode(Path(clip["path"]), clip["duration"])
+    palette = forensics.footage_palette(Path(clip["path"]), clip["duration"])
+    return _update_clip_metadata(clip_id, {"colorMode": mode, "footagePalette": palette}, "clip.colour_checked")
+
+
+def _update_clip_metadata(clip_id: str, updates: dict, action: str) -> dict:
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT forensics_json FROM clips WHERE id=?", (clip_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Clip no longer available.")
+        metadata = store.json_load(row["forensics_json"], {})
+        metadata.update(updates)
+        db.execute("UPDATE clips SET forensics_json=? WHERE id=?", (json.dumps(metadata), clip_id))
+        store.append_audit(db, action, clip_id, json.dumps(updates), now())
+    return metadata
+
+
+class BankFingerprintRequest(BaseModel):
+    sha256: str = Field(default="", max_length=64)
+
+
+@app.post("/api/clips/{clip_id}/bank-fingerprint")
+def verify_bank_fingerprint(clip_id: str, payload: BankFingerprintRequest) -> dict:
+    clip = _clip_or_404(clip_id)
+    supplied = payload.sha256.lower()
+    if supplied and not re.fullmatch(r"[0-9a-f]{64}", supplied):
+        raise HTTPException(422, "Enter a valid 64-character SHA-256 fingerprint, or leave it empty to record this clip as unverified.")
+    try:
+        current = _file_sha256(clip["source_path"])
+    except OSError as exc:
+        raise HTTPException(409, "The original uploaded file could not be read.") from exc
+    local_matches = hmac.compare_digest(current, clip["sha256"])
+    bank_matches = bool(supplied) and hmac.compare_digest(current, supplied)
+    metadata = store.json_load(clip["forensics_json"], {})
+    previous_fingerprint = metadata.get("bankFingerprint", {})
+    if not supplied and previous_fingerprint.get("status") in {"mismatch", "match"}:
+        raise HTTPException(409, "A prior fingerprint check cannot be cleared. Supply the reference fingerprint to recheck it.")
+    result = {
+        "status": "unverified" if not supplied else ("match" if bank_matches and local_matches else "mismatch"),
+        "bankSha256": supplied, "sourceSha256": current, "localMatchesIngest": local_matches, "checkedAt": now(),
+    }
+    color_mode = metadata.get("colorMode")
+    if color_mode not in {"color", "grayscale"}:
+        color_mode = forensics.video_color_mode(
+            Path(clip["path"]), clip["duration"], metadata.get("container", {}).get("pixFmt", ""),
+        )
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT forensics_json FROM clips WHERE id=?", (clip_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Clip no longer available.")
+        metadata = store.json_load(row["forensics_json"], {})
+        history = metadata.get("bankFingerprintChecks", [])
+        if metadata.get("bankFingerprint"):
+            history = [*history, metadata["bankFingerprint"]]
+        metadata["bankFingerprintChecks"] = [*history[-19:], result]
+        metadata.update(bankFingerprint=result, colorMode=color_mode)
+        db.execute("UPDATE clips SET forensics_json=? WHERE id=?", (json.dumps(metadata), clip_id))
+        store.append_audit(db, "clip.bank_fingerprint_checked", clip_id, json.dumps(result), result["checkedAt"])
+    return metadata
 
 
 @app.get("/api/clips/{clip_id}/integrity")
@@ -1271,6 +1388,20 @@ def clip_integrity(clip_id: str) -> dict:
 
 
 def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
+    source_path = Path(clip.get("source_path") or clip["path"])
+    if not _matches_sha256(source_path, clip["sha256"]):
+        raise HTTPException(409, "Uploaded source bytes no longer match the SHA-256 recorded at ingest.")
+    fingerprint = store.json_load(clip.get("forensics_json"), {}).get("bankFingerprint")
+    if fingerprint and fingerprint.get("status") == "mismatch":
+        raise HTTPException(409, "Bank fingerprint mismatch: resolve the discrepancy before analysis.")
+    if not fingerprint or fingerprint.get("status") == "unverified":
+        if not payload.allow_unverified:
+            raise HTTPException(409, "Bank fingerprint is unverified. Record the result and explicitly acknowledge before analysis.")
+    if fingerprint and fingerprint.get("status") == "match" and (
+        not fingerprint.get("localMatchesIngest", False) or fingerprint.get("sourceSha256") != clip["sha256"]
+        or fingerprint.get("bankSha256") != clip["sha256"]
+    ):
+        raise HTTPException(409, "Uploaded source no longer matches its ingest fingerprint.")
     if analysis_pool is None:
         raise HTTPException(503, "Local analysis worker is not ready. Restart the service and retry.")
     if payload.time_mode == "clip":
@@ -1315,7 +1446,7 @@ def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
                 payload.case_ref.strip(),
                 payload.window_seconds,
                 "queued",
-                json.dumps({"scanMode": "quick" if payload.quick_scan else "detailed"}),
+                json.dumps({"scanMode": "quick" if payload.quick_scan else "detailed", "operatorTimeZone": payload.time_zone}),
                 "",
                 stamp,
                 stamp,
@@ -1376,7 +1507,7 @@ def list_analyses() -> list[dict]:
             "status": r["status"],
             "error": r["error"],
             "createdAt": r["created_at"],
-            "result": {key: value for key, value in store.json_load(r["result_json"], {}).items() if key != "candidates"},
+            "result": {key: value for key, value in store.json_load(r["result_json"], {}).items() if key not in {"candidates", "trackAppearance"}},
             "candidates": candidates_by_analysis[r["id"]],
         }
         for r in rows
@@ -1398,6 +1529,7 @@ def get_analysis(analysis_id: str) -> dict:
         "clipId": row["clip_id"],
         "clipName": clip["filename"],
         "cameraId": clip["camera_id"],
+        "clipColorMode": store.json_load(clip.get("forensics_json"), {}).get("colorMode", "unknown"),
         "transactionTime": row["transaction_time"],
         "transactionRef": row["transaction_ref"],
         "transactionOffsetSeconds": offset,
@@ -1626,12 +1758,14 @@ def candidate_frame(candidate_id: str) -> StreamingResponse:
 
 
 @app.get("/api/candidates/{candidate_id}/enhanced")
-def candidate_enhanced(candidate_id: str, label: int = 1) -> StreamingResponse:
+def candidate_enhanced(candidate_id: str, label: int = 1, single_frame: bool = False) -> StreamingResponse:
     candidate = _candidate_or_404(candidate_id)
     face_bgr = cv2.imread(candidate["image_path"])
     if face_bgr is None:
         raise HTTPException(404, "Candidate face file missing.")
-    face_bgr, sources = analysis.fuse_candidate_frames(candidate, face_bgr)
+    sources = [candidate_id]
+    if not single_frame:
+        face_bgr, sources = analysis.fuse_candidate_frames(candidate, face_bgr)
     fused = len(sources) > 1
     enhanced = forensics.enhance_face_crop(face_bgr, label=bool(label) or fused, fused=fused)
     ok, jpg = cv2.imencode(".jpg", enhanced, [cv2.IMWRITE_JPEG_QUALITY, 94])
@@ -1704,21 +1838,39 @@ def review_candidate(candidate_id: str, payload: ReviewRequest) -> dict:
     return {"id": candidate_id, "status": payload.status, "analysisId": candidate["analysis_id"]}
 
 
+def _searchable_face(candidate: dict) -> bool:
+    flags = set(store.json_load(candidate.get("flags_json"), []))
+    return (candidate["review_status"] != "rejected"
+            and len(store.json_load(candidate.get("descriptor_json"), [])) == 128
+            and not flags.intersection(person_groups.UNRELIABLE_FLAGS))
+
+
 @app.post("/api/search")
 def search_candidate(payload: SearchRequest) -> dict:
     query = _candidate_or_404(payload.candidate_id)
     target = store.json_load(query["descriptor_json"], [])
-    if len(target) != 128:
-        raise HTTPException(422, "This candidate has no searchable descriptor.")
+    if len(target) != 128 or not _searchable_face(query):
+        raise HTTPException(422, "Choose a clear face crop for search. This frame is excluded or has face reliability flags.")
+    source_hash = _clip_or_404(query["clip_id"])["sha256"]
     with store.connect() as db:
         rows = db.execute(
-            """SELECT c.*, clips.filename FROM candidates c JOIN clips ON clips.id=c.clip_id
-               WHERE c.clip_id != ? ORDER BY c.score DESC LIMIT 1000""",
-            (query["clip_id"],),
+            """SELECT c.*, clips.filename, clips.sha256 AS source_hash
+               FROM candidates c JOIN clips ON clips.id=c.clip_id
+               WHERE c.clip_id != ? AND (? = '' OR clips.sha256 != ?)
+                 AND c.review_status != 'rejected' ORDER BY c.score DESC""",
+            (query["clip_id"], source_hash, source_hash),
         ).fetchall()
     matches = []
+    seen = set()
     for row in rows:
         candidate = dict(row)
+        if not _searchable_face(candidate):
+            continue
+        key = (candidate["source_hash"] or candidate["clip_id"],
+               candidate["frame_seconds"], candidate["descriptor_json"])
+        if key in seen:
+            continue
+        seen.add(key)
         vector = store.json_load(candidate["descriptor_json"], [])
         score = analysis.descriptor_similarity(target, vector)
         if score is not None and score >= payload.threshold:
@@ -2843,6 +2995,22 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
         p = Path(row["image_path"])
         if p.is_file():
             crop_hashes[row["id"]] = _file_sha256(p)
+    metadata = store.json_load(clip["forensics_json"], {})
+    bank_fingerprint = metadata.get("bankFingerprint")
+    recording_start = record.get("clipStartTime") if record.get("timeMode") == "absolute" else ""
+    recording_end = ""
+    if recording_start:
+        try:
+            recording_start_dt = datetime.fromisoformat(recording_start.replace("Z", "+00:00"))
+            zone_name = record.get("result", {}).get("operatorTimeZone", "")
+            if recording_start_dt.tzinfo and zone_name:
+                try:
+                    recording_start_dt = recording_start_dt.astimezone(ZoneInfo(zone_name))
+                except ZoneInfoNotFoundError:
+                    pass
+            recording_end = (recording_start_dt + timedelta(seconds=float(clip["duration"]))).isoformat(timespec="seconds")
+        except (TypeError, ValueError):
+            recording_end = ""
     manifest = {
         "schema": "drishti.evidence.manifest.v1",
         "analysisId": analysis_id,
@@ -2852,25 +3020,50 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
             "id": clip["id"],
             "filename": clip["filename"],
             "cameraId": clip["camera_id"],
+            "uploadedAt": clip["uploaded_at"],
+            "sizeBytes": clip["size_bytes"],
+            "durationSeconds": clip["duration"],
+            "resolution": {"width": clip["width"], "height": clip["height"]},
+            "frameRate": clip["fps"],
+            "sourceCodec": clip["codec"],
+            "reviewCodec": clip["playback_codec"],
+            "normalizedDerivative": clip["sha256"] != clip["analysis_sha256"],
+            "containerForensics": metadata.get("container", {}),
+            "continuityReview": metadata.get("continuity", {}),
             "sourceSha256": clip["sha256"],
             "analysisSha256": clip["analysis_sha256"],
+            **({"bankFingerprint": bank_fingerprint} if bank_fingerprint else {}),
+            "bankFingerprintChecks": metadata.get("bankFingerprintChecks", [bank_fingerprint] if bank_fingerprint else []),
+            **({"colorMode": metadata["colorMode"]} if metadata.get("colorMode") else {}),
         },
         "transaction": {
             "timeMode": record["timeMode"],
             "transactionTime": record["transactionTime"],
             "clipStartTime": record["clipStartTime"],
+            "recordingStartTimestamp": recording_start,
+            "recordingEndTimestamp": recording_end,
+            "clockBasis": record.get("transactionClockBasis", "clip-relative"),
             "transactionRef": record["transactionRef"],
             "clipOffsetSeconds": record["transactionOffsetSeconds"],
             "windowSeconds": record["windowSeconds"],
+            "timeZone": record["result"].get("operatorTimeZone", ""),
         },
         "footageReview": {
             "windowStart": record["result"].get("windowStart"),
             "windowEnd": record["result"].get("windowEnd"),
+            "investigationWindowSecondsEachSide": record["windowSeconds"],
             "sampledFrames": record["result"].get("sampledFrames"),
             "personFrames": record["result"].get("personFrames"),
             "trackingEngine": record["result"].get("trackingEngine"),
             "personWithoutFaceSamples": record["result"].get("personWithoutFaceSamples"),
+            "models": record["result"].get("models", {}),
             "observations": record["observations"],
+        },
+        "visualEvidenceReview": {
+            "facialImageAvailable": bool(record["candidates"]),
+            "colorMode": metadata.get("colorMode", "unknown"),
+            "alternativeAppearanceCues": record["result"].get("trackAppearance", {}),
+            "limitations": "Appearance cues are coarse colour-region measurements linked to sampled footage times. They are not confirmed clothing descriptions or identity evidence.",
         },
         "auditHeadHash": audit_state.get("headHash", ""),
         "candidates": [
@@ -3060,7 +3253,8 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
     )
     transaction_offset = signed["transaction"].get("clipOffsetSeconds")
     if record.get("timeMode") == "absolute":
-        alignment = f"Clip start timestamp: {record.get('clipStartTime') or 'Not supplied'}; search window ±{record.get('windowSeconds', 0)} s."
+        zone = record.get("result", {}).get("operatorTimeZone") or "time zone unavailable"
+        alignment = f"Clip start timestamp: {record.get('clipStartTime') or 'Not supplied'}; time zone: {zone}; search window ±{record.get('windowSeconds', 0)} s."
     else:
         alignment = f"Clip-relative transaction time; camera clock offset not supplied; search window ±{record.get('windowSeconds', 0)} s."
     alignment += f" Matched video time {clock(transaction_offset)}." if transaction_offset is not None else " Saved scan window has no verified transaction anchor."
@@ -3121,6 +3315,34 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         [para("Export timestamp", styles["label"]), para(exported_at, styles["small"])],
         [para("Audit head", styles["label"]), para(audit_id, styles["small"])],
     ]
+    bank_fingerprint = signed["clip"].get("bankFingerprint")
+    if bank_fingerprint:
+        rows.insert(3, [para("Bank SHA-256 check", styles["label"]), para(
+            f"{bank_fingerprint['status']} | {bank_fingerprint['checkedAt']} | reference {bank_fingerprint.get('bankSha256') or 'not supplied'}", styles["small"],
+        )])
+    visual_review = signed.get("visualEvidenceReview", {})
+    if not visual_review.get("facialImageAvailable"):
+        cues = visual_review.get("alternativeAppearanceCues", {})
+        cue_lines = []
+        if visual_review.get("colorMode") == "color":
+            for track_id, samples in cues.items():
+                for sample in samples:
+                    for region, color_name in (sample.get("colors") or {}).items():
+                        cue_lines.append(f"Track {track_id} · {clock(sample.get('time', 0))} · {region} colour cue: {color_name}")
+                        if len(cue_lines) >= 8:
+                            break
+                    if len(cue_lines) >= 8:
+                        break
+                if len(cue_lines) >= 8:
+                    break
+        if not cue_lines:
+            cue_lines = ["Colour-specific cues unavailable; inspect original source frames manually."]
+        visual_text = "No usable facial image was produced. " + " | ".join(cue_lines)
+        visual_text += " These coarse region cues are unconfirmed observations, not identity evidence."
+        rows.insert(5, [para("Alternative visual evidence", styles["label"]), para(visual_text, styles["small"])])
+    appearance_notes = [item["note"] for item in record.get("observations", []) if item["note"].startswith("Appearance cues (")]
+    if appearance_notes:
+        rows.insert(-2, [para("Appearance review", styles["label"]), para(appearance_notes[-1], styles["small"])])
     table = Table(rows, colWidths=[usable_width * .28, usable_width * .72], repeatRows=0, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#eeeeee")),

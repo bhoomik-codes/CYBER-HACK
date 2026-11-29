@@ -1,4 +1,37 @@
+export type ClipVisibility = {
+  state: 'not scheduled' | 'queued' | 'running' | 'complete' | 'unavailable';
+  sampled?: number;
+  possibleCover?: boolean;
+  reason?: string;
+  elapsedSeconds?: number;
+  sourceSha256?: string;
+  analyzedSha256?: string;
+  model?: { name: string; version: string; weightsSha256: string };
+  frames?: {
+    requestedFrame: number; decodedFrame: number | null; seconds: number | null;
+    status: string; possibleCover?: boolean; visibility: Record<string, string>;
+    pose?: { pitch: number; yaw: number; roll: number };
+  }[];
+};
+
+export type BankFingerprint = {
+  status: 'match' | 'mismatch' | 'unverified';
+  bankSha256: string;
+  sourceSha256: string;
+  localMatchesIngest: boolean;
+  checkedAt: string;
+};
+
+export type AppearanceCue = { time: number; boxRatio: number; colors: Record<string, string> };
+
+export type ATMDetails = { terminalId: string; location: string; region: [number, number, number, number] | null; boundary?: [number, number, number, number] | null };
+
 export type ClipForensics = {
+  atm?: ATMDetails;
+  footagePalette?: string[];
+  colorMode?: 'color' | 'grayscale' | 'unknown';
+  bankFingerprint?: BankFingerprint;
+  bankFingerprintChecks?: BankFingerprint[];
   container?: {
     probed?: boolean;
     formatName?: string;
@@ -37,6 +70,7 @@ export type Clip = {
   uploadedAt: string;
   videoUrl: string;
   posterUrl: string;
+  originalUrl?: string;
 };
 
 export type Candidate = {
@@ -50,6 +84,7 @@ export type Candidate = {
   metrics: { sharpness: number; illumination: number; faceSize: number; pose: number; confidence: number; resolution?: number; occlusionFree?: number; landmarks?: [number, number][]; landmarkWidth?: number; landmarkHeight?: number };
   flags: string[];
   bbox?: number[];
+  searchEligible?: boolean;
   reviewStatus: 'unreviewed' | 'selected' | 'rejected';
   note: string;
   imageUrl: string;
@@ -109,6 +144,7 @@ export type Analysis = {
   id: string;
   clipId: string;
   clipName: string;
+  clipColorMode?: 'color' | 'grayscale' | 'unknown';
   cameraId?: string;
   transactionTime: string;
   transactionRef: string;
@@ -121,6 +157,7 @@ export type Analysis = {
   error: string;
   createdAt: string;
   result: {
+    trackAppearance?: Record<string, AppearanceCue[]>;
     windowStart?: number;
     windowEnd?: number;
     sampledFrames?: number;
@@ -431,6 +468,7 @@ export const api = {
   health: () => request<Health>('/health'),
   dvrGuidance: () => request<{ supportedExtensions: string[]; guidance: { vendor: string; steps: string }[] }>('/dvr-guidance'),
   overview: () => request<{ clips: number; analyses: number; candidates: number; pending: number }>('/overview'),
+  clipVisibility: (id: string) => request<ClipVisibility>(`/clips/${encodeURIComponent(id)}/visibility`),
   clips: () => request<Clip[]>('/clips'),
   cameras: () => request<CameraSlot[]>('/cameras'),
   analyses: () => request<Analysis[]>('/analyses'),
@@ -479,7 +517,7 @@ export const api = {
     notes: string;
   }) => request<CaseDossier>('/dossier', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
   caseJourney: () => request<CaseJourney>('/cases/journey'),
-  analyze: (payload: { clip_id: string; transaction_time: string; time_mode: 'clip' | 'absolute'; clip_start_time: string; transaction_ref: string; case_ref?: string; window_seconds: number; quick_scan?: boolean }) =>
+  analyze: (payload: { clip_id: string; transaction_time: string; time_mode: 'clip' | 'absolute'; clip_start_time: string; transaction_ref: string; case_ref?: string; window_seconds: number; quick_scan?: boolean; allow_unverified?: boolean; time_zone?: string }) =>
     request<{ id: string; status: string }>('/analyses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
   review: (id: string, status: Candidate['reviewStatus'], note: string) =>
     request(`/candidates/${id}/review`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }) }),
@@ -487,6 +525,11 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidate_id: id, threshold }),
   }),
   deleteClip: (id: string) => request(`/clips/${id}`, { method: 'DELETE' }),
+  saveATMDetails: (id: string, details: ATMDetails) =>
+    request<ClipForensics>(`/clips/${id}/atm-details`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) }),
+  checkClipColour: (id: string) => request<ClipForensics>(`/clips/${id}/check-colour`, { method: 'POST' }),
+  verifyBankFingerprint: (id: string, sha256: string) =>
+    request<ClipForensics>(`/clips/${id}/bank-fingerprint`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sha256 }) }),
   integrity: (id: string) => request<{ verified: boolean; sourceMatches: boolean; analysisMatches: boolean; sourceSha256: string; analysisSha256: string; normalized: boolean; checkedAt: string; notice: string }>(`/clips/${id}/integrity`),
 };
 
