@@ -1,6 +1,7 @@
 import ClipVisibilityPanel, { useClipVisibility } from './ClipVisibility';
 import LoginHeadline from './LoginHeadline';
 import Logo from './Logo';
+import GuidedWorkflow from './GuidedApp';
 import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
 import GeometryResearch from './GeometryResearch';
 import { LocaleProvider, ProductLanguage, useLocale } from './i18n';
@@ -21,12 +22,13 @@ import {
   LiveEvidenceResponse, LiveEvidenceSubject, LiveIncident, ReportsData, SecurityOverview, StreamDetection, StreamsResponse, WatchlistEntry,
 } from './api';
 
-type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
+type Page = 'surveillance' | 'desk' | 'detailed' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
 const pageCopy: Record<Page, { title: string; subtitle: string }> = {
-  desk: { title: 'Find clear faces in a video', subtitle: 'Choose a CCTV video, enter the time, and scan for clear face pictures.' },
+  desk: { title: 'Case review', subtitle: 'Ek screen par ek kaam. Case se evidence sheet tak step by step chalein.' },
+  detailed: { title: 'Detailed case desk', subtitle: 'Advanced video and transaction controls.' },
   surveillance: { title: 'Real-Time Detection Console (Local Sandbox)', subtitle: 'Optional real-time local/IP-Webcam AI monitor that collects suspicious scene & face DB evidence automatically and alerts on repeat appearances (no live bank CCTV link).' },
   intel: { title: 'Case intel & journey', subtitle: 'Multi-camera suspect reconstruction, live SFace watchlist & courtroom readiness brief.' },
   library: { title: 'Video library', subtitle: 'Four local evidence channels with upload, replace, delete, FFmpeg normalization & container forensics.' },
@@ -210,23 +212,23 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
   const navButtons = (
     <nav className="main-nav" aria-label="Main navigation">
-      <NavItem active={page === 'desk' || page === 'review'} label="Case desk" icon={<House size={15} />} onClick={() => { setPage('desk'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'library'} label="Saved videos" icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'search'} label="Face search" icon={<ScanFace size={15} />} onClick={() => openSearch()} />
+      <NavItem active={page === 'desk' || page === 'review'} label={t('Case review')} icon={<House size={15} />} onClick={() => { setPage('desk'); setSmallNavOpen(false); }} />
       <details className="more-nav">
         <summary>{t('More tools')} <ChevronDown size={14} /></summary>
         <div className="more-nav-list" onClick={(event) => {
           if ((event.target as HTMLElement).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open');
         }}>
-          <NavItem active={page === 'surveillance'} label="Live cameras" icon={<Radio size={15} />} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'intel'} label="Case history" icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'reports'} label="Reports" icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'audit'} label="Activity log" icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'visibility'} label="CCTV visibility" icon={<Eye size={15} />} onClick={() => { setPage('visibility'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'geometry'} label="Geometry & occlusion" icon={<Eye size={15} />} onClick={() => { setPage('geometry'); setSmallNavOpen(false); }} />
-          {user.role === 'administrator' && <NavItem active={page === 'accounts'} label="Manage accounts" icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
-          {user.role === 'administrator' && <NavItem active={page === 'security'} label="Security" icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
-          <a href="/security-portal" target="_blank" rel="noopener noreferrer">Security portal</a>
+          <NavItem active={page === 'detailed'} label={t('Detailed case desk')} icon={<FolderOpen size={15} />} onClick={() => { setPage('detailed'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'library'} label={t('Saved videos')} icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'search'} label={t('Face search')} icon={<ScanFace size={15} />} onClick={() => openSearch()} />
+          <NavItem active={page === 'surveillance'} label={t('Live cameras')} icon={<Radio size={15} />} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'intel'} label={t('Case history')} icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'reports'} label={t('Reports')} icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'audit'} label={t('Activity log')} icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'visibility'} label={t('CCTV visibility')} icon={<Eye size={15} />} onClick={() => { setPage('visibility'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'geometry'} label={t('Geometry & occlusion')} icon={<Eye size={15} />} onClick={() => { setPage('geometry'); setSmallNavOpen(false); }} />
+          {user.role === 'administrator' && <NavItem active={page === 'accounts'} label={t('Manage accounts')} icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
+          {user.role === 'administrator' && <NavItem active={page === 'security'} label={t('Security')} icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
         </div>
       </details>
     </nav>
@@ -280,17 +282,17 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
       <main className="main-column">
         <div className="page-wrap">
-          <div className="page-heading">
+          {page !== 'desk' && <div className="page-heading">
             <div><h1>{t(pageMeta.title)}</h1><p>{t(pageMeta.subtitle)}</p></div>
             <div className="page-actions">
 
-              {page === 'desk' && <a className="button button-primary button-compact" href="/guide">Start guided review</a>}
+              <button className="button button-primary button-compact" onClick={() => setPage('desk')}>{t('Back to case review')}</button>
 
               <button className="button button-outline button-compact" onClick={() => void refresh(false)} disabled={refreshing}>
                 <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
               </button>
             </div>
-          </div>
+          </div>}
 
           {page === 'surveillance' && (
             <SurveillanceWall
@@ -303,7 +305,8 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
               onToast={setToast}
             />
           )}
-          {page === 'desk' && (
+          {page === 'desk' && <GuidedWorkflow user={user} />}
+          {page === 'detailed' && (
             <CaseDesk
               clips={clips}
               cameras={cameras}
