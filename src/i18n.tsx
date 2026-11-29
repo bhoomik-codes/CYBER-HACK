@@ -17,6 +17,7 @@ const translations: Record<string, [string, string]> = {
   'Colour content': ['रंग की स्थिति', 'Colour status'],
   'Colour': ['रंगीन', 'Colour'],
   'Grayscale': ['श्वेत-श्याम', 'Grayscale'],
+  'Black & white': ['श्वेत-श्याम', 'Black and white'],
   'Undetermined': ['निर्धारित नहीं', 'Abhi pata nahi'],
   'Normalization': ['मानकीकरण', 'Normalization'],
   'Download original': ['मूल वीडियो डाउनलोड करें', 'Original video download karein'],

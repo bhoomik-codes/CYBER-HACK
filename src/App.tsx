@@ -1589,7 +1589,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
             <div><dt>Codec</dt><dd>{selectedClip.forensics?.container?.codecName || selectedClip.codec || 'Undetermined'}</dd></div>
             <div><dt>{t('Resolution · frame rate')}</dt><dd>{selectedClip.width} × {selectedClip.height} · {selectedClip.fps} FPS</dd></div>
             <div><dt>{t('Duration · size')}</dt><dd>{formatDuration(selectedClip.duration)} · {formatBytes(selectedClip.sizeBytes)}</dd></div>
-            <div><dt>{t('Colour content')}</dt><dd title={selectedClip.forensics?.colorMode === 'unknown' ? 'Sampled decoded frames were insufficient to classify colour content.' : undefined}>{selectedClip.forensics?.footagePalette?.length ? selectedClip.forensics.footagePalette.join(' · ') : selectedClip.forensics?.colorMode === 'grayscale' ? t('Grayscale') : 'Shades unavailable'} <ClipColourCheck key={selectedClip.id} clipId={selectedClip.id} onRefresh={onRefresh} /></dd></div>
+            <div><dt>{t('Colour content')}</dt><dd>{selectedClip.forensics?.colorMode === 'color' ? t('Colour') : selectedClip.forensics?.colorMode === 'grayscale' ? t('Black & white') : t('Undetermined')}</dd></div>
             <div><dt>{t('Normalization')}</dt><dd>{selectedClip.normalized ? `Complete · ${selectedClip.playbackCodec.toUpperCase()} derivative` : selectedClip.previewReady ? 'Original is browser-ready' : 'Unavailable'}</dd></div>
           </dl>
           {(selectedClip.forensics?.container?.cues?.length || !selectedClip.previewReady) ? <p className="time-sync-hint">{selectedClip.forensics?.container?.cues?.join(' ') || 'Video decoding or browser playback needs attention.'}</p> : null}
@@ -2206,26 +2206,6 @@ function ATMClipSettings({ clip, onRefresh }: { clip: Clip; onRefresh: () => Pro
       </form>
     </div>
   </details>;
-}
-
-function ClipColourCheck({ clipId, onRefresh }: { clipId: string; onRefresh: () => Promise<unknown> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return <>
-    <button type="button" className="text-button" disabled={busy} onClick={async () => {
-      setBusy(true);
-      setError('');
-      try {
-        await api.checkClipColour(clipId);
-        await onRefresh();
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Could not check footage colour.');
-      } finally {
-        setBusy(false);
-      }
-    }}>{busy ? 'Checking shades…' : 'Recheck shades'}</button>
-    {error && <small role="alert">{error}</small>}
-  </>;
 }
 
 function QualityBars({ metrics }: { metrics: Candidate['metrics'] }) {
