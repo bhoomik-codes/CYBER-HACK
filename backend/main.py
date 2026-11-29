@@ -101,7 +101,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=LOCAL_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-Requested-With"],
 )
 
@@ -1281,9 +1281,11 @@ def verify_bank_fingerprint(clip_id: str, payload: BankFingerprintRequest) -> di
         "status": "unverified" if not supplied else ("match" if bank_matches and local_matches else "mismatch"),
         "bankSha256": supplied, "sourceSha256": current, "localMatchesIngest": local_matches, "checkedAt": now(),
     }
-    color_mode = metadata.get("colorMode") or forensics.video_color_mode(
-        Path(clip["path"]), clip["duration"], metadata.get("container", {}).get("pixFmt", ""),
-    )
+    color_mode = metadata.get("colorMode")
+    if color_mode not in {"color", "grayscale"}:
+        color_mode = forensics.video_color_mode(
+            Path(clip["path"]), clip["duration"], metadata.get("container", {}).get("pixFmt", ""),
+        )
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT forensics_json FROM clips WHERE id=?", (clip_id,)).fetchone()

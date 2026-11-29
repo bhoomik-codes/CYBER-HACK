@@ -134,8 +134,12 @@ def probe_video_container(path: Path) -> dict[str, Any]:
 
 
 def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
-    cap = cv2.VideoCapture(str(path))
     decoded = 0
+    def has_chroma(frame: np.ndarray) -> bool:
+        small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+        return float(((small.max(axis=2) - small.min(axis=2)) >= 12).mean()) >= .005
+
+    cap = cv2.VideoCapture(str(path))
     try:
         for fraction in (0, .1, .25, .5, .75, .9, .98):
             if not seek_video_frame(cap, duration * fraction):
@@ -144,11 +148,37 @@ def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
             if not ok or frame is None:
                 continue
             decoded += 1
-            small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
-            if float(((small.max(axis=2) - small.min(axis=2)) >= 12).mean()) >= .005:
+            if has_chroma(frame):
                 return "color"
     finally:
         cap.release()
+
+    # Some VFR/MOV exports report timestamps that OpenCV cannot seek to reliably.
+    # Retry with a bounded sequential decode so those clips are not left "unknown"
+    # merely because random seeking failed. Only seven sampled frames are retained.
+    if decoded < 3 and duration > 0:
+        cap = cv2.VideoCapture(str(path))
+        try:
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            if fps > 0 and frame_count > 0:
+                targets = sorted({min(frame_count - 1, max(0, round(fps * duration * part))) for part in (0, .1, .25, .5, .75, .9, .98)})
+                target_index = 0
+                for index in range(targets[-1] + 1):
+                    if not cap.grab():
+                        break
+                    if index != targets[target_index]:
+                        continue
+                    ok, frame = cap.retrieve()
+                    if ok and frame is not None:
+                        decoded += 1
+                        if has_chroma(frame):
+                            return "color"
+                    target_index += 1
+                    if target_index >= len(targets):
+                        break
+        finally:
+            cap.release()
     return "grayscale" if decoded >= 3 else "unknown"
 
 

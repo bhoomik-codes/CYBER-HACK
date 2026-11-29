@@ -52,6 +52,24 @@ function toDateTimeLocal(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function readableContainerName(formatName: string | undefined, filename: string): string {
+  const extension = filename.split('.').pop()?.toLowerCase() || '';
+  const aliases = (formatName || '').toLowerCase().split(',');
+  if (aliases.includes('mov') || aliases.includes('mp4') || aliases.includes('3gp') || aliases.includes('3g2') || aliases.includes('mj2')) {
+    if (extension === 'mov') return 'QuickTime MOV';
+    if (extension === '3gp' || extension === '3g2') return '3GPP video';
+    if (extension === 'mj2') return 'Motion JPEG 2000';
+    return 'MP4 (ISO Base Media)';
+  }
+  if (aliases.includes('matroska') || extension === 'mkv') return 'Matroska (MKV)';
+  if (aliases.includes('avi') || extension === 'avi') return 'AVI';
+  if (aliases.includes('webm') || extension === 'webm') return 'WebM';
+  if (aliases.includes('mpegts') || extension === 'ts' || extension === 'm2ts') return 'MPEG transport stream';
+  if (aliases.includes('asf') || extension === 'wmv') return 'ASF / WMV';
+  if (aliases.includes('h264') || extension === '264') return 'Raw H.264 stream';
+  return formatName?.split(',').join(' / ') || (extension ? `${extension.toUpperCase()} video` : 'Undetermined');
+}
+
 function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -1564,11 +1582,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
         </select><ChevronDown size={16} /></div>
         {!selectedClip ? <p className="desk-scan-note">Upload a video to inspect its format and verify its bank fingerprint.</p> : <>
           <dl className="clip-inspection-grid">
-            <div><dt>{t('Container / format')}</dt><dd>{selectedClip.forensics?.container?.formatName || 'Undetermined'}</dd></div>
+            <div><dt>{t('Container / format')}</dt><dd title={selectedClip.forensics?.container?.formatName ? `ffprobe identifiers: ${selectedClip.forensics.container.formatName}` : undefined}>{readableContainerName(selectedClip.forensics?.container?.formatName, selectedClip.filename)}</dd></div>
             <div><dt>Codec</dt><dd>{selectedClip.forensics?.container?.codecName || selectedClip.codec || 'Undetermined'}</dd></div>
             <div><dt>{t('Resolution · frame rate')}</dt><dd>{selectedClip.width} × {selectedClip.height} · {selectedClip.fps} FPS</dd></div>
             <div><dt>{t('Duration · size')}</dt><dd>{formatDuration(selectedClip.duration)} · {formatBytes(selectedClip.sizeBytes)}</dd></div>
-            <div><dt>{t('Colour content')}</dt><dd>{selectedClip.forensics?.colorMode === 'color' ? 'Colour' : selectedClip.forensics?.colorMode === 'grayscale' ? 'Grayscale' : 'Undetermined'}</dd></div>
+            <div><dt>{t('Colour content')}</dt><dd title={selectedClip.forensics?.colorMode === 'unknown' ? 'Sampled decoded frames were insufficient to classify colour content.' : undefined}>{selectedClip.forensics?.colorMode === 'color' ? t('Colour') : selectedClip.forensics?.colorMode === 'grayscale' ? t('Grayscale') : t('Undetermined')}</dd></div>
             <div><dt>{t('Normalization')}</dt><dd>{selectedClip.normalized ? `Complete · ${selectedClip.playbackCodec.toUpperCase()} derivative` : selectedClip.previewReady ? 'Original is browser-ready' : 'Unavailable'}</dd></div>
           </dl>
           {(selectedClip.forensics?.container?.cues?.length || !selectedClip.previewReady) ? <p className="time-sync-hint">{selectedClip.forensics?.container?.cues?.join(' ') || 'Video decoding or browser playback needs attention.'}</p> : null}
