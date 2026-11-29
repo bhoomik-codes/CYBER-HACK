@@ -1,6 +1,6 @@
 # Drishti Tool — Guided ATM Video Investigation
 
-The advanced dashboard opens at `/`. The retired `/guide` route redirects to the dashboard. The specialist workspace also remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
+The investigator portal is at `/`: **login → case → video → file check → transaction time → scan → person → best frames → other clips → evidence sheet**. Saved videos, face search, detailed case controls, live cameras, reports, audit, account management, and security tools are available from **More tools** within the same portal. Old `/guide`, `/legacy`, `/tools`, and `/security-portal` links return to `/`.
 
 Face review and enhancement run locally. Original CCTV frames remain unchanged, and locally enhanced review images are labelled separately from source evidence.
 
@@ -64,8 +64,8 @@ Alongside the primary PS04 clip-forensic workflow, Drishti includes a sandboxed 
 - **Multi-Camera Suspect Journey (`/api/cases/journey`):** Correlates SFace cross-camera appearances across `ATM-01..ATM-04` (filtering out same-camera self-links), live repeat visitors, and audit readiness.
 - **Enterprise Compliance Matrix (`/api/security/compliance-report.json`):** Exports a signed inventory of evidence export, privacy and local security controls alongside the model inventory. It records whether the optional Ultralytics runtime is installed or enabled.
 
-### 7. Separate Security, Guard Management & Priority Escalation Portal (`/security-portal` · `127.0.0.1:8100`)
-Drishti AI integrates over authenticated loopback REST APIs (`POST /sec-api/bridge/event` via `X-Drishti-Service-Key`) with a **separate Security & Escalation Portal** (`security_portal/` + `/security-portal` UI):
+### 7. Security and Guard Management Service (`127.0.0.1:8100`)
+Drishti AI integrates over authenticated loopback REST APIs (`POST /sec-api/bridge/event` via `X-Drishti-Service-Key`) with the security and escalation service in `security_portal/`. The investigator UI has one entry point; the service endpoints remain available for existing integrations.
 - **Context-First Two-Stage Security Rules:**
   - **Rule 1 (`RULE_1_CONCEALMENT` — Observe Silently):** Helmet, mask, cap, or obscured face entry inside the ATM is recorded quietly in `rule_observations` (`RULE 1 MONITORING`) **without triggering any alarm/siren**.
   - **Rule 2 (`RULE_2_ATM_TAMPER_OR_FORCE` — Immediate Escalation):** Only if machine shaking, prying, structural panel tampering, torch/cutter flash, or sustained concealed manipulation occurs does the engine escalate (`Prior Rule 1 + Rule 2 Breach`) into a Priority-1 alert.
