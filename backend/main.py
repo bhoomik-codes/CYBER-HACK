@@ -1394,7 +1394,9 @@ def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
     fingerprint = store.json_load(clip.get("forensics_json"), {}).get("bankFingerprint")
     if fingerprint and fingerprint.get("status") == "mismatch":
         raise HTTPException(409, "Bank fingerprint mismatch: resolve the discrepancy before analysis.")
-    if not fingerprint or fingerprint.get("status") == "unverified":
+    fingerprint_status = fingerprint.get("status") if fingerprint else "missing"
+    unverified_acknowledged = fingerprint_status in {"missing", "unverified"} and payload.allow_unverified
+    if fingerprint_status in {"missing", "unverified"}:
         if not payload.allow_unverified:
             raise HTTPException(409, "Bank fingerprint is unverified. Record the result and explicitly acknowledge before analysis.")
     if fingerprint and fingerprint.get("status") == "match" and (
@@ -1430,6 +1432,12 @@ def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
              "quick" if payload.quick_scan else "detailed"),
         ).fetchone()
         if existing:
+            if unverified_acknowledged:
+                store.append_audit(
+                    db, "analysis.unverified_acknowledged", existing["id"],
+                    f"analysis={existing['id']}; fingerprintStatus={fingerprint_status}; unverifiedAcknowledged=true",
+                    stamp,
+                )
             return {"id": existing["id"], "status": existing["status"], "clipId": clip["id"],
                     "transactionTime": payload.transaction_time}
         db.execute(
@@ -1458,7 +1466,9 @@ def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
             job_id,
             f"Queued analysis of {clip['filename']} ({clip['camera_id']}) within ±{payload.window_seconds}s of {payload.transaction_time}. "
             f"Time mode: {payload.time_mode}. Case: {payload.case_ref.strip() or 'unassigned'}. "
-            f"Transaction: {payload.transaction_ref.strip() or 'unassigned'}.",
+            f"Transaction: {payload.transaction_ref.strip() or 'unassigned'}. "
+            f"analysis={job_id}; fingerprintStatus={fingerprint_status}; "
+            f"unverifiedAcknowledged={str(unverified_acknowledged).lower()}.",
             stamp,
         )
     analysis_context = contextvars.copy_context()
