@@ -15,7 +15,7 @@ export type ClipVisibility = {
 };
 
 export type BankFingerprint = {
-  status: 'match' | 'mismatch';
+  status: 'match' | 'mismatch' | 'unverified';
   bankSha256: string;
   sourceSha256: string;
   localMatchesIngest: boolean;
@@ -27,6 +27,7 @@ export type AppearanceCue = { time: number; boxRatio: number; colors: Record<str
 export type ClipForensics = {
   colorMode?: 'color' | 'grayscale' | 'unknown';
   bankFingerprint?: BankFingerprint;
+  bankFingerprintChecks?: BankFingerprint[];
   container?: {
     probed?: boolean;
     formatName?: string;
@@ -65,6 +66,7 @@ export type Clip = {
   uploadedAt: string;
   videoUrl: string;
   posterUrl: string;
+  originalUrl?: string;
 };
 
 export type Candidate = {
@@ -137,6 +139,7 @@ export type Analysis = {
   id: string;
   clipId: string;
   clipName: string;
+  clipColorMode?: 'color' | 'grayscale' | 'unknown';
   cameraId?: string;
   transactionTime: string;
   transactionRef: string;
@@ -509,7 +512,7 @@ export const api = {
     notes: string;
   }) => request<CaseDossier>('/dossier', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
   caseJourney: () => request<CaseJourney>('/cases/journey'),
-  analyze: (payload: { clip_id: string; transaction_time: string; time_mode: 'clip' | 'absolute'; clip_start_time: string; transaction_ref: string; case_ref?: string; window_seconds: number; quick_scan?: boolean }) =>
+  analyze: (payload: { clip_id: string; transaction_time: string; time_mode: 'clip' | 'absolute'; clip_start_time: string; transaction_ref: string; case_ref?: string; window_seconds: number; quick_scan?: boolean; allow_unverified?: boolean; time_zone?: string }) =>
     request<{ id: string; status: string }>('/analyses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
   review: (id: string, status: Candidate['reviewStatus'], note: string) =>
     request(`/candidates/${id}/review`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }) }),

@@ -22,9 +22,10 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import cv2
 from fastapi import FastAPI, HTTPException, Request
@@ -315,6 +316,7 @@ def _public_clip(r: dict) -> dict:
         "uploadedAt": r["uploaded_at"],
         "videoUrl": f"/api/clips/{r['id']}/video",
         "posterUrl": f"/api/clips/{r['id']}/poster",
+        "originalUrl": f"/api/clips/{r['id']}/original",
     }
 
 
@@ -383,8 +385,10 @@ class AnalysisRequest(BaseModel):
     clip_start_time: str = Field(default="", max_length=35)
     transaction_ref: str = Field(default="", max_length=40)
     case_ref: str = Field(default="", max_length=40)
-    window_seconds: int = Field(default=30, ge=5, le=300)
+    window_seconds: int = Field(default=30, ge=5, le=1800)
     quick_scan: bool = False
+    allow_unverified: bool = False
+    time_zone: str = Field(default="", max_length=64)
 
 
 class ReviewRequest(BaseModel):
@@ -1211,6 +1215,15 @@ def clip_video(clip_id: str) -> FileResponse:
     )
 
 
+@app.get("/api/clips/{clip_id}/original")
+def clip_original(clip_id: str) -> FileResponse:
+    clip = _clip_or_404(clip_id)
+    source = Path(clip["source_path"] or clip["path"])
+    if not source.is_file():
+        raise HTTPException(404, "Original uploaded footage is unavailable.")
+    return FileResponse(source, filename=clip["filename"], media_type="application/octet-stream")
+
+
 @app.get("/api/clips/{clip_id}/poster")
 def clip_poster(clip_id: str) -> StreamingResponse:
     clip = _clip_or_404(clip_id)
@@ -1245,24 +1258,29 @@ def delete_clip(clip_id: str) -> dict:
 
 
 class BankFingerprintRequest(BaseModel):
-    sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+    sha256: str = Field(default="", max_length=64)
 
 
 @app.post("/api/clips/{clip_id}/bank-fingerprint")
 def verify_bank_fingerprint(clip_id: str, payload: BankFingerprintRequest) -> dict:
     clip = _clip_or_404(clip_id)
     supplied = payload.sha256.lower()
+    if supplied and not re.fullmatch(r"[0-9a-f]{64}", supplied):
+        raise HTTPException(422, "Enter a valid 64-character SHA-256 fingerprint, or leave it empty to record this clip as unverified.")
     try:
         current = _file_sha256(clip["source_path"])
     except OSError as exc:
         raise HTTPException(409, "The original uploaded file could not be read.") from exc
     local_matches = hmac.compare_digest(current, clip["sha256"])
-    bank_matches = hmac.compare_digest(current, supplied)
+    bank_matches = bool(supplied) and hmac.compare_digest(current, supplied)
+    metadata = store.json_load(clip["forensics_json"], {})
+    previous_fingerprint = metadata.get("bankFingerprint", {})
+    if not supplied and previous_fingerprint.get("status") in {"mismatch", "match"}:
+        raise HTTPException(409, "A prior fingerprint check cannot be cleared. Supply the reference fingerprint to recheck it.")
     result = {
-        "status": "match" if bank_matches and local_matches else "mismatch",
+        "status": "unverified" if not supplied else ("match" if bank_matches and local_matches else "mismatch"),
         "bankSha256": supplied, "sourceSha256": current, "localMatchesIngest": local_matches, "checkedAt": now(),
     }
-    metadata = store.json_load(clip["forensics_json"], {})
     color_mode = metadata.get("colorMode") or forensics.video_color_mode(
         Path(clip["path"]), clip["duration"], metadata.get("container", {}).get("pixFmt", ""),
     )
@@ -1272,6 +1290,10 @@ def verify_bank_fingerprint(clip_id: str, payload: BankFingerprintRequest) -> di
         if row is None:
             raise HTTPException(404, "Clip no longer available.")
         metadata = store.json_load(row["forensics_json"], {})
+        history = metadata.get("bankFingerprintChecks", [])
+        if metadata.get("bankFingerprint"):
+            history = [*history, metadata["bankFingerprint"]]
+        metadata["bankFingerprintChecks"] = [*history[-19:], result]
         metadata.update(bankFingerprint=result, colorMode=color_mode)
         db.execute("UPDATE clips SET forensics_json=? WHERE id=?", (json.dumps(metadata), clip_id))
         store.append_audit(db, "clip.bank_fingerprint_checked", clip_id, json.dumps(result), result["checkedAt"])
@@ -1323,6 +1345,20 @@ def clip_integrity(clip_id: str) -> dict:
 
 
 def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
+    source_path = Path(clip.get("source_path") or clip["path"])
+    if not _matches_sha256(source_path, clip["sha256"]):
+        raise HTTPException(409, "Uploaded source bytes no longer match the SHA-256 recorded at ingest.")
+    fingerprint = store.json_load(clip.get("forensics_json"), {}).get("bankFingerprint")
+    if fingerprint and fingerprint.get("status") == "mismatch":
+        raise HTTPException(409, "Bank fingerprint mismatch: resolve the discrepancy before analysis.")
+    if not fingerprint or fingerprint.get("status") == "unverified":
+        if not payload.allow_unverified:
+            raise HTTPException(409, "Bank fingerprint is unverified. Record the result and explicitly acknowledge before analysis.")
+    if fingerprint and fingerprint.get("status") == "match" and (
+        not fingerprint.get("localMatchesIngest", False) or fingerprint.get("sourceSha256") != clip["sha256"]
+        or fingerprint.get("bankSha256") != clip["sha256"]
+    ):
+        raise HTTPException(409, "Uploaded source no longer matches its ingest fingerprint.")
     if analysis_pool is None:
         raise HTTPException(503, "Local analysis worker is not ready. Restart the service and retry.")
     if payload.time_mode == "clip":
@@ -1367,7 +1403,7 @@ def _queue_analysis_job(clip: dict, payload: AnalysisRequest) -> dict:
                 payload.case_ref.strip(),
                 payload.window_seconds,
                 "queued",
-                json.dumps({"scanMode": "quick" if payload.quick_scan else "detailed"}),
+                json.dumps({"scanMode": "quick" if payload.quick_scan else "detailed", "operatorTimeZone": payload.time_zone}),
                 "",
                 stamp,
                 stamp,
@@ -1450,6 +1486,7 @@ def get_analysis(analysis_id: str) -> dict:
         "clipId": row["clip_id"],
         "clipName": clip["filename"],
         "cameraId": clip["camera_id"],
+        "clipColorMode": store.json_load(clip.get("forensics_json"), {}).get("colorMode", "unknown"),
         "transactionTime": row["transaction_time"],
         "transactionRef": row["transaction_ref"],
         "transactionOffsetSeconds": offset,
@@ -2897,6 +2934,20 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
             crop_hashes[row["id"]] = _file_sha256(p)
     metadata = store.json_load(clip["forensics_json"], {})
     bank_fingerprint = metadata.get("bankFingerprint")
+    recording_start = record.get("clipStartTime") if record.get("timeMode") == "absolute" else ""
+    recording_end = ""
+    if recording_start:
+        try:
+            recording_start_dt = datetime.fromisoformat(recording_start.replace("Z", "+00:00"))
+            zone_name = record.get("result", {}).get("operatorTimeZone", "")
+            if recording_start_dt.tzinfo and zone_name:
+                try:
+                    recording_start_dt = recording_start_dt.astimezone(ZoneInfo(zone_name))
+                except ZoneInfoNotFoundError:
+                    pass
+            recording_end = (recording_start_dt + timedelta(seconds=float(clip["duration"]))).isoformat(timespec="seconds")
+        except (TypeError, ValueError):
+            recording_end = ""
     manifest = {
         "schema": "drishti.evidence.manifest.v1",
         "analysisId": analysis_id,
@@ -2906,27 +2957,50 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
             "id": clip["id"],
             "filename": clip["filename"],
             "cameraId": clip["camera_id"],
+            "uploadedAt": clip["uploaded_at"],
+            "sizeBytes": clip["size_bytes"],
+            "durationSeconds": clip["duration"],
+            "resolution": {"width": clip["width"], "height": clip["height"]},
+            "frameRate": clip["fps"],
+            "sourceCodec": clip["codec"],
+            "reviewCodec": clip["playback_codec"],
+            "normalizedDerivative": clip["sha256"] != clip["analysis_sha256"],
+            "containerForensics": metadata.get("container", {}),
+            "continuityReview": metadata.get("continuity", {}),
             "sourceSha256": clip["sha256"],
             "analysisSha256": clip["analysis_sha256"],
             **({"bankFingerprint": bank_fingerprint} if bank_fingerprint else {}),
+            "bankFingerprintChecks": metadata.get("bankFingerprintChecks", [bank_fingerprint] if bank_fingerprint else []),
             **({"colorMode": metadata["colorMode"]} if metadata.get("colorMode") else {}),
         },
         "transaction": {
             "timeMode": record["timeMode"],
             "transactionTime": record["transactionTime"],
             "clipStartTime": record["clipStartTime"],
+            "recordingStartTimestamp": recording_start,
+            "recordingEndTimestamp": recording_end,
+            "clockBasis": record.get("transactionClockBasis", "clip-relative"),
             "transactionRef": record["transactionRef"],
             "clipOffsetSeconds": record["transactionOffsetSeconds"],
             "windowSeconds": record["windowSeconds"],
+            "timeZone": record["result"].get("operatorTimeZone", ""),
         },
         "footageReview": {
             "windowStart": record["result"].get("windowStart"),
             "windowEnd": record["result"].get("windowEnd"),
+            "investigationWindowSecondsEachSide": record["windowSeconds"],
             "sampledFrames": record["result"].get("sampledFrames"),
             "personFrames": record["result"].get("personFrames"),
             "trackingEngine": record["result"].get("trackingEngine"),
             "personWithoutFaceSamples": record["result"].get("personWithoutFaceSamples"),
+            "models": record["result"].get("models", {}),
             "observations": record["observations"],
+        },
+        "visualEvidenceReview": {
+            "facialImageAvailable": bool(record["candidates"]),
+            "colorMode": metadata.get("colorMode", "unknown"),
+            "alternativeAppearanceCues": record["result"].get("trackAppearance", {}),
+            "limitations": "Appearance cues are coarse colour-region measurements linked to sampled footage times. They are not confirmed clothing descriptions or identity evidence.",
         },
         "auditHeadHash": audit_state.get("headHash", ""),
         "candidates": [
@@ -3116,7 +3190,8 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
     )
     transaction_offset = signed["transaction"].get("clipOffsetSeconds")
     if record.get("timeMode") == "absolute":
-        alignment = f"Clip start timestamp: {record.get('clipStartTime') or 'Not supplied'}; search window ±{record.get('windowSeconds', 0)} s."
+        zone = record.get("result", {}).get("operatorTimeZone") or "time zone unavailable"
+        alignment = f"Clip start timestamp: {record.get('clipStartTime') or 'Not supplied'}; time zone: {zone}; search window ±{record.get('windowSeconds', 0)} s."
     else:
         alignment = f"Clip-relative transaction time; camera clock offset not supplied; search window ±{record.get('windowSeconds', 0)} s."
     alignment += f" Matched video time {clock(transaction_offset)}." if transaction_offset is not None else " Saved scan window has no verified transaction anchor."
@@ -3180,8 +3255,28 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
     bank_fingerprint = signed["clip"].get("bankFingerprint")
     if bank_fingerprint:
         rows.insert(3, [para("Bank SHA-256 check", styles["label"]), para(
-            f"{bank_fingerprint['status']} | {bank_fingerprint['checkedAt']}", styles["small"],
+            f"{bank_fingerprint['status']} | {bank_fingerprint['checkedAt']} | reference {bank_fingerprint.get('bankSha256') or 'not supplied'}", styles["small"],
         )])
+    visual_review = signed.get("visualEvidenceReview", {})
+    if not visual_review.get("facialImageAvailable"):
+        cues = visual_review.get("alternativeAppearanceCues", {})
+        cue_lines = []
+        if visual_review.get("colorMode") == "color":
+            for track_id, samples in cues.items():
+                for sample in samples:
+                    for region, color_name in (sample.get("colors") or {}).items():
+                        cue_lines.append(f"Track {track_id} · {clock(sample.get('time', 0))} · {region} colour cue: {color_name}")
+                        if len(cue_lines) >= 8:
+                            break
+                    if len(cue_lines) >= 8:
+                        break
+                if len(cue_lines) >= 8:
+                    break
+        if not cue_lines:
+            cue_lines = ["Colour-specific cues unavailable; inspect original source frames manually."]
+        visual_text = "No usable facial image was produced. " + " | ".join(cue_lines)
+        visual_text += " These coarse region cues are unconfirmed observations, not identity evidence."
+        rows.insert(5, [para("Alternative visual evidence", styles["label"]), para(visual_text, styles["small"])])
     appearance_notes = [item["note"] for item in record.get("observations", []) if item["note"].startswith("Appearance cues (")]
     if appearance_notes:
         rows.insert(-2, [para("Appearance review", styles["label"]), para(appearance_notes[-1], styles["small"])])

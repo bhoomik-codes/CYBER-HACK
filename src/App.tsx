@@ -40,6 +40,18 @@ const pageCopy: Record<Page, { title: string; subtitle: string }> = {
   security: { title: 'Security center', subtitle: 'Database health, SHA-256 sweeps, AES-256-GCM backups, and manifest seal verification.' },
 };
 
+function localOffsetSuffix(date: Date): string {
+  const offset = -date.getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const minutes = Math.abs(offset);
+  return `${sign}${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function toDateTimeLocal(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -1404,14 +1416,23 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   onDeleteClip: (clip: Clip) => void; onReview: (id: string) => void; onRefresh: () => Promise<void>; onToast: (toast: Toast) => void;
 }) {
   const { t } = useLocale();
-  const [clipId, setClipId] = useState('');
-  const [mode, setMode] = useState<'clip' | 'absolute'>('clip');
-  const [time, setTime] = useState('');
-  const [clipStart, setClipStart] = useState('2026-11-26T14:20:00');
-  const [reference, setReference] = useState('');
-  const [caseRef, setCaseRef] = useState('');
-  const [windowSeconds, setWindowSeconds] = useState(15);
-  const [quickScan, setQuickScan] = useState(true);
+  const [draft] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('drishti-case-desk-draft') || '{}') as Record<string, unknown>; }
+    catch { return {}; }
+  });
+  const draftString = (key: string) => typeof draft[key] === 'string' ? draft[key] as string : '';
+  const [clipId, setClipId] = useState(() => draftString('clipId'));
+  const [time, setTime] = useState(() => draftString('time'));
+  const [clipStart, setClipStart] = useState(() => draftString('clipStart'));
+  const [reference, setReference] = useState(() => draftString('reference'));
+  const [bankSha256, setBankSha256] = useState(() => draftString('bankSha256'));
+  const [confirmUnverified, setConfirmUnverified] = useState(() => draft.confirmUnverified === true);
+  const [fingerprintDirty, setFingerprintDirty] = useState(() => draft.fingerprintDirty === true);
+  const [fingerprintBusy, setFingerprintBusy] = useState(false);
+  const [caseRef, setCaseRef] = useState(() => draftString('caseRef'));
+  const [windowSeconds, setWindowSeconds] = useState(() => typeof draft.windowSeconds === 'number' ? draft.windowSeconds : 30);
+  const [customWindow, setCustomWindow] = useState(() => draft.customWindow === true);
+  const [quickScan, setQuickScan] = useState(() => draft.quickScan !== false);
   const [submitting, setSubmitting] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [journalCsv, setJournalCsv] = useState(DEFAULT_JOURNAL_CSV);
@@ -1419,7 +1440,43 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   const [journalBusy, setJournalBusy] = useState(false);
   const journalFileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (!clips.some((clip) => clip.id === clipId)) setClipId(clips[0]?.id || ''); }, [clips, clipId]);
+  useEffect(() => {
+    // The clip list starts empty while it loads. Keep a saved draft selection until
+    // we have a populated list to validate against.
+    if (clips.length && !clips.some((clip) => clip.id === clipId)) setClipId(clips[0]?.id || '');
+  }, [clips, clipId]);
+  useEffect(() => {
+    sessionStorage.setItem('drishti-case-desk-draft', JSON.stringify({ clipId, time, clipStart, reference, bankSha256, fingerprintDirty, confirmUnverified, caseRef, windowSeconds, customWindow, quickScan }));
+  }, [clipId, time, clipStart, reference, bankSha256, fingerprintDirty, confirmUnverified, caseRef, windowSeconds, customWindow, quickScan]);
+
+  const selectedClip = clips.find((clip) => clip.id === clipId);
+  const savedFingerprint = selectedClip?.forensics?.bankFingerprint;
+  const fingerprintStatus = savedFingerprint && savedFingerprint.bankSha256 === bankSha256.trim().toLowerCase()
+    ? savedFingerprint.status : 'unverified';
+  const parsedClipStart = clipStart ? new Date(clipStart) : null;
+  const clipEnd = parsedClipStart && !Number.isNaN(parsedClipStart.getTime()) && selectedClip
+    ? new Date(parsedClipStart.getTime() + selectedClip.duration * 1000) : null;
+  const incidentOffset = parsedClipStart && time ? (new Date(time).getTime() - parsedClipStart.getTime()) / 1000 : NaN;
+  const incidentInsideClip = Boolean(selectedClip && Number.isFinite(incidentOffset) && incidentOffset >= 0 && incidentOffset < selectedClip.duration);
+  const windowStart = incidentInsideClip && selectedClip ? Math.max(0, incidentOffset - windowSeconds) : 0;
+  const windowEnd = incidentInsideClip && selectedClip ? Math.min(selectedClip.duration, incidentOffset + windowSeconds) : 0;
+  useEffect(() => {
+    if (selectedClip?.forensics?.bankFingerprint && !fingerprintDirty && !bankSha256) setBankSha256(selectedClip.forensics.bankFingerprint.bankSha256);
+  }, [selectedClip, fingerprintDirty, bankSha256]);
+  const recordFingerprint = async () => {
+    if (!clipId) return;
+    setFingerprintBusy(true);
+    setConfirmUnverified(false);
+    try {
+      await api.verifyBankFingerprint(clipId, bankSha256.trim());
+      setFingerprintDirty(false);
+      await onRefresh();
+      onToast({ kind: 'success', message: bankSha256.trim() ? 'Bank fingerprint check recorded.' : 'Clip recorded as unverified because no bank fingerprint was supplied.' });
+    } catch (error) {
+      onToast({ kind: 'error', message: error instanceof Error ? error.message : 'Could not verify the bank fingerprint.' });
+    } finally { setFingerprintBusy(false); }
+  };
+  const explicitlyRecordedUnverified = savedFingerprint?.status === 'unverified' && !savedFingerprint.bankSha256 && !bankSha256.trim();
 
   const loadDemo = async () => {
     setDemoBusy(true);
@@ -1427,10 +1484,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
       const demo = await api.loadDemo();
       await onRefresh();
       setClipId(demo.clips[0]?.id || '');
-      setMode('clip');
       setJournalCsv(demo.sampleJournalCsv);
-      setTime(demo.recommendedClipTime);
       setClipStart(demo.recommendedClipStart);
+      const offsetParts = demo.recommendedClipTime.split(':').map(Number);
+      const recommendedOffset = offsetParts.length === 3 ? offsetParts[0] * 3600 + offsetParts[1] * 60 + offsetParts[2] : 0;
+      setTime(toDateTimeLocal(new Date(new Date(demo.recommendedClipStart).getTime() + recommendedOffset * 1000)));
       setReference('TXN-RJP-8841');
       setCaseRef('FIR-JPR-2026-PS04');
       onToast({ kind: 'success', message: 'Sample video and time are ready. Click Scan video.' });
@@ -1473,18 +1531,22 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   const createCase = async (event: FormEvent) => {
     event.preventDefault();
     if (!clipId) { onToast({ kind: 'error', message: 'Upload an ATM clip before starting analysis.' }); return; }
-    if (mode === 'absolute' && !clipStart) { onToast({ kind: 'error', message: 'Enter the CCTV clip start timestamp to link the bank transaction.' }); return; }
+    if (fingerprintStatus === 'mismatch') { onToast({ kind: 'error', message: 'The bank fingerprint does not match this upload. Resolve the discrepancy before analysis.' }); return; }
+    if (fingerprintStatus === 'unverified' && (!explicitlyRecordedUnverified || !confirmUnverified)) { onToast({ kind: 'error', message: 'Record the reference fingerprint result, or explicitly acknowledge an unverified clip before analysis.' }); return; }
+    if (!clipStart) { onToast({ kind: 'error', message: 'Enter the CCTV clip start timestamp to link the bank transaction.' }); return; }
     setSubmitting(true);
     try {
       const result = await api.analyze({
         clip_id: clipId,
-        transaction_time: time,
-        time_mode: mode,
-        clip_start_time: mode === 'absolute' ? clipStart : '',
+        transaction_time: time + localOffsetSuffix(new Date(time)),
+        time_mode: 'absolute',
+        clip_start_time: clipStart + localOffsetSuffix(new Date(clipStart)),
         transaction_ref: reference,
         case_ref: caseRef,
         window_seconds: windowSeconds,
         quick_scan: quickScan,
+        allow_unverified: explicitlyRecordedUnverified && confirmUnverified,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local device time',
       });
       onToast({ kind: 'success', message: 'Analysis started on the local machine.' });
       onReview(result.id);
@@ -1495,10 +1557,30 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
 
   return (
     <div className="simple-desk">
+      <section className="panel intake-panel evidence-intake">
+        <SectionTitle title={t('1. Video and evidence verification')} detail={t('Original footage is preserved; normalized review media is a separate derivative.')} action={<div className="form-row"><button type="button" className="button button-outline button-compact" onClick={() => { const free = cameras.find((camera) => !camera.clips.length); onAddOrChange(free?.id ?? 'ATM-01'); }}><Upload size={14} /> {t('Add video')}</button>{selectedClip?.originalUrl && <a className="button button-outline button-compact" href={selectedClip.originalUrl} download><Download size={14} /> {t('Download original')}</a>}</div>} />
+        <div className="select-wrap"><FileVideo2 size={17} /><select id="clip-select" name="clip_id" value={clipId} onChange={(event) => { const nextClip = clips.find((clip) => clip.id === event.target.value); setClipId(event.target.value); setClipStart(''); setTime(''); setBankSha256(nextClip?.forensics?.bankFingerprint?.bankSha256 || ''); setFingerprintDirty(false); setConfirmUnverified(false); }} disabled={!clips.length} aria-label={t('CCTV video')}>
+          {clips.length ? clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.cameraId} · {clip.filename}</option>) : <option value="">{t('No clips uploaded')}</option>}
+        </select><ChevronDown size={16} /></div>
+        {!selectedClip ? <p className="desk-scan-note">Upload a video to inspect its format and verify its bank fingerprint.</p> : <>
+          <dl className="clip-inspection-grid">
+            <div><dt>{t('Container / format')}</dt><dd>{selectedClip.forensics?.container?.formatName || 'Undetermined'}</dd></div>
+            <div><dt>Codec</dt><dd>{selectedClip.forensics?.container?.codecName || selectedClip.codec || 'Undetermined'}</dd></div>
+            <div><dt>{t('Resolution · frame rate')}</dt><dd>{selectedClip.width} × {selectedClip.height} · {selectedClip.fps} FPS</dd></div>
+            <div><dt>{t('Duration · size')}</dt><dd>{formatDuration(selectedClip.duration)} · {formatBytes(selectedClip.sizeBytes)}</dd></div>
+            <div><dt>{t('Colour content')}</dt><dd>{selectedClip.forensics?.colorMode === 'color' ? 'Colour' : selectedClip.forensics?.colorMode === 'grayscale' ? 'Grayscale' : 'Undetermined'}</dd></div>
+            <div><dt>{t('Normalization')}</dt><dd>{selectedClip.normalized ? `Complete · ${selectedClip.playbackCodec.toUpperCase()} derivative` : selectedClip.previewReady ? 'Original is browser-ready' : 'Unavailable'}</dd></div>
+          </dl>
+          {(selectedClip.forensics?.container?.cues?.length || !selectedClip.previewReady) ? <p className="time-sync-hint">{selectedClip.forensics?.container?.cues?.join(' ') || 'Video decoding or browser playback needs attention.'}</p> : null}
+          <label className="field-group" htmlFor="bank-sha256"><span className="field-label">{t('Bank-provided SHA-256 fingerprint')}</span><input id="bank-sha256" name="bank_sha256" type="text" autoComplete="off" spellCheck={false} maxLength={64} placeholder="64 hexadecimal characters" value={bankSha256} onChange={(event) => { setBankSha256(event.target.value); setFingerprintDirty(true); setConfirmUnverified(false); }} /></label>
+          <div className="fingerprint-review-row"><div><span className={`integrity-status ${fingerprintStatus === 'match' ? 'integrity-ok' : fingerprintStatus === 'mismatch' ? 'integrity-mismatch' : ''}`}><i />{t(fingerprintStatus === 'match' ? 'Verified' : fingerprintStatus === 'mismatch' ? 'Mismatch' : 'Unverified')}</span><code className="hash-code" title={selectedClip.sha256}>Uploaded SHA-256 · {selectedClip.sha256}</code></div><button className="button button-outline button-compact" type="button" onClick={() => void recordFingerprint()} disabled={fingerprintBusy || Boolean(bankSha256.trim() && bankSha256.trim().length !== 64)}>{fingerprintBusy ? <LoaderCircle size={14} className="spin" /> : <ShieldCheck size={14} />}{t(bankSha256.trim() ? 'Verify fingerprint' : 'Record as unverified')}</button></div>
+          <p className="desk-scan-note">A match confirms these uploaded bytes match the bank reference. It does not establish whether footage was changed before the reference hash was created.</p>
+        </>}
+      </section>
       <div className="desk-grid simple-desk-main">
         <section className="panel intake-panel">
           <SectionTitle
-            title="Scan a video"
+            title={t('2. Map incident time to footage')}
             action={
               <button type="button" className="button button-compact demo-cta" onClick={() => void loadDemo()} disabled={demoBusy}>
                 {demoBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />} {t('Use sample video')}
@@ -1506,38 +1588,36 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
             }
           />
           <form className="intake-form" onSubmit={createCase}>
-            <div className="form-row between-row">
-              <label className="field-label" htmlFor="clip-select">{t('CCTV video')}</label>
-              <button type="button" className="text-button" onClick={() => {
-                const free = cameras.find((camera) => !camera.clips.length);
-                onAddOrChange(free?.id ?? 'ATM-01');
-              }}><Upload size={14} /> {t('Add video')}</button>
-            </div>
-            <div className="select-wrap"><FileVideo2 size={17} /><select id="clip-select" name="clip_id" value={clipId} onChange={(event) => setClipId(event.target.value)} disabled={!clips.length}>
-              {clips.length ? clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.cameraId} · {clip.filename}</option>) : <option value="">{t('No clips uploaded')}</option>}
-            </select><ChevronDown size={16} /></div>
-            <label className="field-label" htmlFor={mode === 'clip' ? 'transaction-time-text' : 'transaction-time'}>{t(mode === 'clip' ? 'Time in the video' : 'Time on the bank record')}</label>
-            {mode === 'clip' ? <div className="time-entry"><Clock3 size={17} /><input id="transaction-time-text" name="transaction_time" type="text" inputMode="numeric" pattern="\d{2,3}:\d{2}:\d{2}" placeholder="HH:MM:SS" value={time} onChange={(event) => setTime(event.target.value)} required /><span>HH:MM:SS</span></div> : <div className="time-entry"><Clock3 size={17} /><input id="transaction-time" name="transaction_time" type="datetime-local" value={time} onChange={(event) => setTime(event.target.value)} required /></div>}
-            {mode === 'absolute' && <label className="field-group" htmlFor="clip-start-time"><span className="field-label">{t('CCTV clip start timestamp')}</span><input id="clip-start-time" name="clip_start_time" type="datetime-local" value={clipStart} onChange={(event) => setClipStart(event.target.value)} required /></label>}
-            {mode === 'absolute' && <p className="time-sync-hint">{t('Use the same clock and timezone for both timestamps. Example: clip starts 2:00 PM, incident is 4:00 PM → scan at 02:00:00 in the clip.')}</p>}
+            {!clips.length && <button type="button" className="text-button" onClick={() => { const free = cameras.find((camera) => !camera.clips.length); onAddOrChange(free?.id ?? 'ATM-01'); }}><Upload size={14} /> {t('Add video')}</button>}
+            <label className="field-label" htmlFor="transaction-time">{t('Time on the bank record')}</label>
+            <div className="time-entry"><Clock3 size={17} /><input id="transaction-time" name="transaction_time" type="datetime-local" value={time} onChange={(event) => setTime(event.target.value)} required /></div>
+            <>
+              <label className="field-group" htmlFor="clip-start-time"><span className="field-label">{t('CCTV recording date and start time (From)')}</span><input id="clip-start-time" name="clip_start_time" type="datetime-local" value={clipStart} onChange={(event) => setClipStart(event.target.value)} required /></label>
+              <div className="mapped-time-summary"><span>{t('Calculated recording end (To)')}</span><strong>{clipEnd ? clipEnd.toLocaleString() : 'Enter the recording start time'}</strong><small>Uses detected clip duration {selectedClip ? formatDuration(selectedClip.duration) : ''}. Cross-midnight dates are calculated automatically. Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone || 'local device time'}.</small></div>
+            </>
+            <p className="time-sync-hint">{t('Use the same clock and timezone for both timestamps. Example: clip starts 2:00 PM, incident is 4:00 PM → scan at 02:00:00 in the clip.')}</p>
+            {incidentInsideClip && selectedClip && <div className="footage-timeline" aria-label={'Investigation window from ' + formatDuration(windowStart) + ' to ' + formatDuration(windowEnd) + ' in the clip'}>
+              <div className="footage-timeline-labels"><span>{parsedClipStart ? parsedClipStart.toLocaleString() : '—'}</span><span>{clipEnd ? clipEnd.toLocaleString() : formatDuration(selectedClip.duration)}</span></div>
+              <div className="footage-track"><span className="footage-window" style={{ left: (windowStart / selectedClip.duration * 100) + '%', width: (Math.max(0, (windowEnd - windowStart) / selectedClip.duration * 100)) + '%' }} /><i className="footage-incident" style={{ left: (incidentOffset / selectedClip.duration * 100) + '%' }} /></div>
+              <small>Video offset {formatDuration(incidentOffset)} · analysis from {formatDuration(windowStart)} to {formatDuration(windowEnd)}</small>
+            </div>}
+            {Number.isFinite(incidentOffset) && selectedClip && !incidentInsideClip && <p className="error-banner" role="alert">{t('The incident timestamp falls outside the uploaded recording. Check the recording start, timezone, and incident time.')}</p>}
 
             <details className="desk-scan-options">
               <summary>{t('Scan options')}</summary>
               <div className="simple-desk-options">
-              <div className="segmented-control" aria-label="Time format">
-                <button type="button" className={mode === 'clip' ? 'segment-active' : ''} onClick={() => { if (mode !== 'clip') { setMode('clip'); setTime(''); } }}>{t('Video time')}</button>
-                <button type="button" className={mode === 'absolute' ? 'segment-active' : ''} onClick={() => { if (mode !== 'absolute') { setMode('absolute'); setTime(''); } }}>{t('Bank time')}</button>
-              </div>
               <label className="field-group" htmlFor="desk-scan-mode"><span className="field-label">{t('Scan mode')}</span><select id="desk-scan-mode" value={quickScan ? 'quick' : 'detailed'} onChange={(event) => setQuickScan(event.target.value === 'quick')}><option value="quick">{t('Quick scan')}</option><option value="detailed">{t('Detailed scan')}</option></select></label>
             <div className="form-grid-two">
               <label className="field-group" htmlFor="case-ref"><span className="field-label">{t('Case / FIR Ref')} <i>{t('optional')}</i></span><input id="case-ref" name="case_ref" type="text" maxLength={40} placeholder="e.g. FIR-JPR-2026-0412" value={caseRef} onChange={(event) => setCaseRef(event.target.value)} /></label>
-              <label className="field-group" htmlFor="window-seconds"><span className="field-label">{t('Search window')}</span><select id="window-seconds" name="window_seconds" value={windowSeconds} onChange={(event) => setWindowSeconds(Number(event.target.value))}><option value={15}>±15 {t('seconds')}</option><option value={30}>±30 {t('seconds')}</option><option value={60}>±60 {t('seconds')}</option><option value={120}>±2 {t('minutes')}</option><option value={300}>±5 {t('minutes')}</option></select></label>
+              <label className="field-group" htmlFor="window-seconds"><span className="field-label">{t('Search window')}</span><select id="window-seconds" name="window_seconds" value={customWindow ? 'custom' : windowSeconds} onChange={(event) => { if (event.target.value === 'custom') { setCustomWindow(true); setWindowSeconds((value) => Math.min(value, 600)); } else { setCustomWindow(false); setWindowSeconds(Number(event.target.value)); } }}><option value={30}>±30 {t('seconds')}</option><option value={60}>±1 {t('minutes')}</option><option value={120}>±2 {t('minutes')}</option><option value={300}>±5 {t('minutes')}</option><option value={600}>±10 {t('minutes')}</option><option value="custom">{t('Custom duration')}</option></select></label>
+              {customWindow && <label className="field-group" htmlFor="custom-window"><span className="field-label">Custom window per side (seconds)</span><input id="custom-window" type="number" min="5" max="1800" value={windowSeconds} onChange={(event) => setWindowSeconds(Math.max(5, Math.min(1800, Number(event.target.value) || 5)))} /></label>}
             </div>
             <label className="field-group" htmlFor="txn-ref"><span className="field-label">{t('Bank Transaction Ref / RRN')} <i>{t('optional')}</i></span><input id="txn-ref" name="transaction_ref" type="text" maxLength={40} placeholder="e.g. TXN-RJP-8841" value={reference} onChange={(event) => setReference(event.target.value)} /></label>
               </div>
             </details>
             <p className="desk-scan-note">{quickScan ? 'Quick scan' : 'Detailed scan'} · checks {windowSeconds} seconds before and after this time.</p>
-            <button className="button button-primary intake-submit" disabled={submitting || !clipId || !time || !health} type="submit">{submitting ? <LoaderCircle size={17} className="spin" /> : <ScanFace size={17} />}{submitting ? 'Starting scan…' : 'Scan video'}<ArrowRight size={17} /></button>
+            {fingerprintStatus === 'unverified' && explicitlyRecordedUnverified && <label className="unverified-confirm"><input type="checkbox" checked={confirmUnverified} onChange={(event) => setConfirmUnverified(event.target.checked)} /> I acknowledge that no matching bank reference fingerprint has been verified and want to continue.</label>}
+            <button className="button button-primary intake-submit" disabled={submitting || !clipId || !time || !health || fingerprintStatus === 'mismatch' || (fingerprintStatus === 'unverified' && (!explicitlyRecordedUnverified || !confirmUnverified)) || !incidentInsideClip} type="submit">{submitting ? <LoaderCircle size={17} className="spin" /> : <ScanFace size={17} />}{submitting ? 'Starting scan…' : t('Scan investigation window')}<ArrowRight size={17} /></button>
           </form>
         </section>
 
@@ -1894,6 +1974,12 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
         ))}
       </div>
     )}
+    {record?.status === 'completed' && <nav className="review-workflow-progress" aria-label="Investigation stages">
+      <span className="stage-done">1 · {t('Video verification')}</span><span className="stage-done">2 · {t('Footage mapping')}</span>
+      <span className={record.candidates.length ? 'stage-current' : 'stage-done'}>3 · {t('Person frames')}</span>
+      <span className={!record.candidates.length ? 'stage-current' : ''}>4 · {t(record.candidates.length ? 'Best image review' : 'Visual evidence review')}</span>
+      <span>5 · {t('Evidence exports')}</span>
+    </nav>}
     {record?.status === 'completed' && <details className="footage-review-details">
       <summary>
         <span><strong>{t('Optional: add a video note')}</strong><small>{(record.observations ?? []).length} {t('saved')} · {missingFaces === undefined ? t('face visibility not measured') : `${missingFaces.length} ${t('missed face detections')}`}</small></span>
@@ -1914,8 +2000,8 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
     <div className="review-grid">
       <section className="panel candidate-panel"><SectionTitle title="Extracted face frames" detail={record?.status === 'completed' ? `${record.candidates.length} face frames extracted from ${record.result.sampledFrames || 0} sampled video frames · ${record.persons?.length || 0} review groups` : 'Waiting for analysis results'} action={record?.status === 'completed' && record.candidates.length > 0 ? <span className="sorted-indicator"><SlidersHorizontal size={14} /> BEST FIRST</span> : undefined} />
         {record?.status === 'completed' && record.candidates.length ? <>
-          <div className="person-review-groups" aria-label="People in this analysis">
-            <button type="button" className={`button button-outline button-compact ${personFilter === 'all' ? 'person-filter-active' : ''}`} onClick={() => { setPersonFilter('all'); setCandidatePage(0); }}>All people · {record.candidates.length}</button>
+          <div className="person-review-groups" aria-label="Review groups in this analysis">
+            <button type="button" className={`button button-outline button-compact ${personFilter === 'all' ? 'person-filter-active' : ''}`} onClick={() => { setPersonFilter('all'); setCandidatePage(0); }}>{t('All candidates')} · {record.candidates.length}</button>
             {(record.persons ?? []).map((person) => <div className="person-review-group" key={person.id}>
               <button type="button" className={`button button-outline button-compact ${personFilter === person.id ? 'person-filter-active' : ''}`} onClick={() => { setPersonFilter(person.id); setSelectedId(person.bestCandidateId); setCandidatePage(0); }}>
                 {person.label} · {person.frameCount} frames · {person.trackIds.length ? `Track${person.trackIds.length > 1 ? 's' : ''} ${person.trackIds.map((id) => String(id).padStart(2, '0')).join(', ')}` : 'untracked'}
@@ -1930,7 +2016,20 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
           {candidate.flags.length > 0 && <div className="candidate-flags">{candidate.flags.slice(0, 2).map((flag) => <span key={flag}>{flag}</span>)}</div>}
         </button>)}</div>
           {bestFirstCandidates.length > candidatePageSize && <div className="candidate-pagination"><span>Showing {candidatePage * candidatePageSize + 1}–{Math.min((candidatePage + 1) * candidatePageSize, bestFirstCandidates.length)} of {bestFirstCandidates.length}</span><button type="button" className="button button-outline button-compact" disabled={candidatePage === 0} onClick={() => setCandidatePage((page) => Math.max(0, page - 1))}>Previous</button><button type="button" className="button button-outline button-compact" disabled={(candidatePage + 1) * candidatePageSize >= bestFirstCandidates.length} onClick={() => setCandidatePage((page) => page + 1)}>Next</button></div>}
-        </> : record?.status === 'completed' ? <div className="no-candidates"><div className="no-candidate-icon"><ScanFace size={24} /></div><h3>No face candidates found</h3><p>Try a wider time window or a clearer clip export. Low resolution, occlusion and camera angle can affect detection.</p><div className="no-candidate-meta"><span>{record.result.sampledFrames || 0} frames sampled</span><span>{record.result.peopleSeen || 0} person tracks</span></div></div> : <div className="candidate-loading"><LoaderCircle size={22} className="spin" /><span>Candidate frames appear here when analysis finishes.</span></div>}
+        </> : record?.status === 'completed' ? <>
+          <div className="no-candidates"><div className="no-candidate-icon"><ScanFace size={24} /></div><h3>{t('No usable facial image available')}</h3><p>{t('Face extraction did not produce a reviewable face image. The original source footage remains available below; no facial image will be represented as evidence.')}</p><div className="no-candidate-meta"><span>{record.result.sampledFrames || 0} frames sampled</span><span>{record.result.peopleSeen || 0} person tracks</span></div></div>
+          <section className="alternative-visual-review"><h3>{t('Visual evidence review')}</h3>
+            {record.clipColorMode === 'color' ? <>
+              <p>{t('Colour cues are coarse measurements of visible body regions. Review each time in the original footage and record only details you can confirm.')}</p>
+              {Object.entries(record.result.trackAppearance || {}).flatMap(([trackId, cues]) => cues.map((cue, index) => ({ trackId, cue, index }))).slice(0, 24).map(({ trackId, cue, index }) => <div className="appearance-cue-row" key={`${trackId}-${cue.time}-${index}`}>
+                <button type="button" className="text-button" onClick={() => inspectSourceAt(cue.time)}>{formatDuration(cue.time)} · Track {trackId} <Play size={13} /></button>
+                <span>{Object.entries(cue.colors).map(([region, color]) => <span className="appearance-color-cue" key={region}>{region}: {color}</span>)}</span>
+              </div>)}
+              {!Object.values(record.result.trackAppearance || {}).some((cues) => cues.some((cue) => Object.keys(cue.colors).length > 0)) && <p>{t('No sufficiently clear dominant colour-region cues were measured. Inspect the source video manually.')}</p>}
+            </> : <p>{t(record.clipColorMode === 'grayscale' ? 'This recording was classified as grayscale. Colour-specific observations are unavailable.' : 'Colour classification is undetermined. Do not infer garment colours from this footage.')} {t('Inspect the original frames and record other visible details below.')}</p>}
+            <p className="quality-method-note">{t('Automated colour cues are not confirmed clothing or accessory descriptions. They do not identify a person. Verify observations in the original footage.')}</p>
+          </section>
+        </> : <div className="candidate-loading"><LoaderCircle size={22} className="spin" /><span>Candidate frames appear here when analysis finishes.</span></div>}
       </section>
 
       <aside className="review-side-stack">
@@ -1968,7 +2067,7 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
             <div className="review-actions"><button className={`button button-outline ${selected.reviewStatus === 'rejected' ? 'button-rejected' : ''}`} disabled={busy} onClick={() => void mark('rejected')}><X size={15} /> {t('Exclude')}</button><button className="button button-primary" disabled={busy} onClick={() => void mark('selected')}><UserRoundCheck size={16} /> {t('Mark for review')}</button></div>
           </> : <div className="selected-empty"><ScanFace size={24} /><p>Candidate details and review actions appear here.</p></div>}
         </section>
-        <section className="panel clip-player-panel"><SectionTitle title="Source footage" detail="Stored locally · use controls to inspect context" />{record ? <video ref={videoRef} src={`/api/clips/${record.clipId}/video`} controls muted playsInline preload="metadata" /> : <div className="video-skeleton"><LoaderCircle size={20} className="spin" /></div>}<div className="source-meta"><span><LockKeyhole size={13} /> LOCAL FILE</span><span>{record?.result?.windowStart !== undefined ? `${formatDuration(record.result.windowStart)}–${formatDuration(record.result.windowEnd || 0)}` : 'Transaction window'}</span></div></section>
+        <section className="panel clip-player-panel"><SectionTitle title="Normalized review copy" detail="Playback uses the normalized derivative. Download the original uploaded file from the Case desk for source preservation." />{record ? <video ref={videoRef} src={`/api/clips/${record.clipId}/video`} controls muted playsInline preload="metadata" /> : <div className="video-skeleton"><LoaderCircle size={20} className="spin" /></div>}<div className="source-meta"><span><LockKeyhole size={13} /> LOCAL DERIVATIVE</span><span>{record?.result?.windowStart !== undefined ? `${formatDuration(record.result.windowStart)}–${formatDuration(record.result.windowEnd || 0)}` : 'Transaction window'}</span></div></section>
       </aside>
     </div>
     {record?.status === 'completed' && <section className="panel timeline-panel"><SectionTitle title="Transaction timeline" detail="Candidate frames within the selected time window" />

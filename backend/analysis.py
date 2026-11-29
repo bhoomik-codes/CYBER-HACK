@@ -650,6 +650,7 @@ def run_analysis(analysis_id: str) -> None:
             "transactionTime": analysis["transaction_time"],
             "transactionRef": analysis["transaction_ref"],
             "windowSeconds": analysis["window_seconds"],
+            "operatorTimeZone": store.json_load(analysis.get("result_json"), {}).get("operatorTimeZone", ""),
             "windowStart": round(start, 3),
             "windowEnd": round(end, 3),
             "sampledFrames": sampled,

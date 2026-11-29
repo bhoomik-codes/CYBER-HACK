@@ -134,8 +134,6 @@ def probe_video_container(path: Path) -> dict[str, Any]:
 
 
 def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
-    if pix_fmt.lower().startswith(("gray", "mono")):
-        return "grayscale"
     cap = cv2.VideoCapture(str(path))
     decoded = 0
     try:

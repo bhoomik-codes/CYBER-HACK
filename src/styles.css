@@ -271,6 +271,35 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
 .simple-desk { display: grid; gap: 12px; }
 .simple-desk .panel { margin-top: 0; }
 .simple-desk .intake-panel, .simple-desk .recent-panel { padding: 20px; }
+.evidence-intake { display: grid; gap: 12px; }
+.clip-inspection-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin: 2px 0 4px; }
+.clip-inspection-grid > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.clip-inspection-grid dt { color: var(--ink-muted); font-size: 11px; }
+.clip-inspection-grid dd { margin: 3px 0 0; color: var(--ink); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.fingerprint-review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fingerprint-review-row > div { display: grid; gap: 5px; min-width: 0; }
+.fingerprint-review-row .hash-code { overflow-wrap: anywhere; }
+.mapped-time-summary { display: grid; gap: 3px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #f7f9fa; }
+.mapped-time-summary span, .mapped-time-summary small { color: var(--ink-muted); font-size: 12px; }
+.mapped-time-summary strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.footage-timeline { display: grid; gap: 7px; padding: 8px 0; }
+.footage-timeline-labels { display: flex; justify-content: space-between; gap: 8px; color: var(--ink-muted); font-size: 11px; }
+.footage-track { position: relative; height: 12px; border-radius: 6px; background: #e5eaeb; }
+.footage-window { position: absolute; top: 0; bottom: 0; min-width: 2px; background: #72b6a8; }
+.footage-incident { position: absolute; top: -3px; height: 18px; width: 2px; background: #a96712; }
+.footage-timeline small { color: var(--ink-muted); font-size: 12px; }
+.unverified-confirm { display: flex; align-items: flex-start; gap: 8px; color: #74521d; font-size: 12px; line-height: 1.4; }
+.unverified-confirm input { margin-top: 2px; }
+.review-workflow-progress { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 8px 0; color: var(--ink-muted); font-size: 11px; }
+.review-workflow-progress span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+.review-workflow-progress .stage-done { color: #236f66; border-color: #b7d8d1; }
+.review-workflow-progress .stage-current { color: #744b17; border-color: #d9b77a; background: #fff8eb; font-weight: 600; }
+.alternative-visual-review { display: grid; gap: 8px; padding: 14px 0 4px; }
+.alternative-visual-review h3 { margin: 0; color: var(--ink); font-size: 15px; }
+.alternative-visual-review p { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
+.appearance-cue-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.appearance-cue-row > span { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.appearance-color-cue { padding: 3px 6px; border-radius: 4px; background: #eef2f2; color: #364e5d; font-size: 11px; }
 .simple-desk-options { display: grid; gap: 12px; padding-top: 10px; }
 .desk-scan-options > summary, .desk-disclosure > summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 7px; color: #29475d; background: #fff; cursor: pointer; font-weight: 600; list-style: none; }
 .desk-scan-options > summary::-webkit-details-marker, .desk-disclosure > summary::-webkit-details-marker { display: none; }
@@ -958,6 +987,9 @@ button, input, select, textarea { font: inherit; }
   .wall-telemetry-col { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desk-grid { grid-template-columns: 1fr; }
   .simple-desk-main { grid-template-columns: minmax(0, 1fr); }
+  .clip-inspection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .appearance-cue-row { flex-direction: column; }
+  .appearance-cue-row > span { justify-content: flex-start; }
 }
 @media (max-width: 960px) {
   .top-nav-inner { padding: 0 18px; }
