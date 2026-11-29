@@ -344,7 +344,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
               onAddOrChange={(camId, replaceId) => openSlotPicker(camId, replaceId, 'file')}
               onDeleteClip={(clip) => void deleteSlotClip(clip)}
               onReview={openReview}
-              onRefresh={refresh}
+              onRefresh={() => refresh(false)}
               onToast={setToast}
             />
           )}
@@ -1498,10 +1498,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   };
   const explicitlyRecordedUnverified = savedFingerprint?.status === 'unverified' && !savedFingerprint.bankSha256 && !bankSha256.trim();
 
-  const loadDemo = async () => {
+  const loadDemo = async (judges = false) => {
     setDemoBusy(true);
     try {
-      const demo = await api.loadDemo();
+      const demo = await api.loadDemo(judges);
+      if (!demo.clips.length) throw new Error(t('No sample clips are installed. Add a video to continue.'));
       await onRefresh();
       setClipId(demo.clips[0]?.id || '');
       setBankSha256(demo.clips[0]?.forensics?.bankFingerprint?.bankSha256 || '');
@@ -1512,9 +1513,13 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
       const offsetParts = demo.recommendedClipTime.split(':').map(Number);
       const recommendedOffset = offsetParts.length === 3 ? offsetParts[0] * 3600 + offsetParts[1] * 60 + offsetParts[2] : 0;
       setTime(toDateTimeLocal(new Date(new Date(demo.recommendedClipStart).getTime() + recommendedOffset * 1000)));
-      setReference('TXN-RJP-8841');
-      setCaseRef('FIR-JPR-2026-PS04');
-      onToast({ kind: 'success', message: 'Sample video and time are ready. Click Scan video.' });
+      setQuickScan(true);
+      setWindowSeconds(30);
+      setCustomWindow(false);
+      setJournalRows([]);
+      setReference(judges ? 'DEMO-TXN-001' : 'TXN-RJP-8841');
+      setCaseRef(judges ? 'DEMO-CAMPUS-1161' : 'FIR-JPR-2026-PS04');
+      onToast({ kind: 'success', message: t(judges ? 'Review the clip and acknowledge the missing bank reference.' : 'Sample video and time are ready.') });
     } catch (err) {
       onToast({ kind: 'error', message: err instanceof Error ? err.message : 'Could not load demo dataset.' });
     } finally {
@@ -1580,6 +1585,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
 
   return (
     <div className="simple-desk">
+      <section className="panel campus-demo">
+        <div><strong>{t('College Campus ATM demo')}</strong><p>{t('Follow a practice transaction from footage to evidence sheet.')}</p></div>
+        <button type="button" className="button button-primary" disabled={demoBusy} onClick={() => void loadDemo(true)}>{demoBusy ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}{t('Load judge demo')}</button>
+        {demoBusy && <small role="status">{t('Preparing video. First-time playback conversion can take a few minutes.')}</small>}
+      </section>
       <section className="panel intake-panel evidence-intake">
         <SectionTitle title={t('1. Video and evidence verification')} detail={t('Original footage is preserved; normalized review media is a separate derivative.')} action={<div className="form-row"><button type="button" className="button button-outline button-compact" onClick={() => { const free = cameras.find((camera) => !camera.clips.length); onAddOrChange(free?.id ?? 'ATM-01'); }}><Upload size={14} /> {t('Add video')}</button>{selectedClip?.originalUrl && <a className="button button-outline button-compact" href={selectedClip.originalUrl} download><Download size={14} /> {t('Download original')}</a>}</div>} />
         <div className="select-wrap"><FileVideo2 size={17} /><select id="clip-select" name="clip_id" value={clipId} onChange={(event) => { const nextClip = clips.find((clip) => clip.id === event.target.value); setClipId(event.target.value); setClipStart(''); setTime(''); setBankSha256(nextClip?.forensics?.bankFingerprint?.bankSha256 || ''); setFingerprintDirty(false); setConfirmUnverified(false); }} disabled={!clips.length} aria-label={t('CCTV video')}>
@@ -1625,7 +1635,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
               <div className="footage-track"><span className="footage-window" style={{ left: (windowStart / selectedClip.duration * 100) + '%', width: (Math.max(0, (windowEnd - windowStart) / selectedClip.duration * 100)) + '%' }} /><i className="footage-incident" style={{ left: (incidentOffset / selectedClip.duration * 100) + '%' }} /></div>
               <small>Video offset {formatDuration(incidentOffset)} · analysis from {formatDuration(windowStart)} to {formatDuration(windowEnd)}</small>
             </div>}
-            {Number.isFinite(incidentOffset) && selectedClip && !incidentInsideClip && <p className="error-banner" role="alert">{t('The incident timestamp falls outside the uploaded recording. Check the recording start, timezone, and incident time.')}</p>}
+            {selectedClip?.filename.startsWith('Judge demo - ') && <figure className="campus-scene">
+              <video key={selectedClip.id} src={selectedClip.videoUrl} controls muted playsInline preload="metadata" onLoadedMetadata={event => { event.currentTarget.currentTime = 20; }} />
+              <figcaption>{t('Practice clock and journal. Original clip opens at 00:00:20.')}</figcaption>
+            </figure>}
+            {Number.isFinite(incidentOffset) && selectedClip && !incidentInsideClip && <p className="error-banner" role="alert">{formatDuration(Math.abs(incidentOffset < 0 ? incidentOffset : incidentOffset - selectedClip.duration))} {t(incidentOffset < 0 ? 'before the recording starts.' : 'outside the recording end.')} {t('Check both clocks or choose footage covering the bank time.')}</p>}
 
             <details className="desk-scan-options">
               <summary>{t('Scan options')}</summary>

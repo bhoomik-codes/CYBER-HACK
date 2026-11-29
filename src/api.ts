@@ -484,7 +484,7 @@ export const api = {
   setStreamSource: (streamId: string, source: string) => request<StreamsResponse>(`/streams/${streamId}/source`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source }) }),
   streamDetections: () => request<StreamDetection[]>('/streams/detections'),
   captureStream: (streamId: string) => request<Clip>(`/streams/${streamId}/capture`, { method: 'POST' }),
-  loadDemo: () => request<{ clips: Clip[]; recommendedClipStart: string; recommendedClipTime: string; sampleJournalCsv: string; notice: string }>('/demo/load', { method: 'POST' }),
+  loadDemo: (judges = false) => request<{ clips: Clip[]; recommendedClipStart: string; recommendedClipTime: string; sampleJournalCsv: string; notice: string }>(judges ? '/demo/judges' : '/demo/load', { method: 'POST' }),
   matchJournal: (payload: { clip_id: string; clip_start_time: string; csv_text: string; window_seconds: number; auto_queue: boolean }) =>
     request<{ clipId: string; clipFilename: string; totalRows: number; inClipCount: number; queuedAnalyses: string[]; rows: JournalRow[] }>('/journal/match', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),

@@ -3,6 +3,17 @@ import { createContext, ReactNode, useContext } from 'react';
 export type ProductLanguage = 'hi' | 'en' | 'hinglish';
 
 const translations: Record<string, [string, string]> = {
+  'College Campus ATM demo': ['कॉलेज कैंपस एटीएम डेमो', 'College Campus ATM demo'],
+  'Preparing video. First-time playback conversion can take a few minutes.': ['वीडियो तैयार हो रहा है। पहली बार इसमें कुछ मिनट लग सकते हैं।', 'Video taiyar ho raha hai. Pehli baar kuch minute lag sakte hain.'],
+  'Load judge demo': ['जज डेमो खोलें', 'Judge demo kholein'],
+  'Follow a practice transaction from footage to evidence sheet.': ['अभ्यास लेनदेन का वीडियो देखें और साक्ष्य शीट निकालें।', 'Practice transaction ka video dekhein aur evidence sheet nikaalein.'],
+  'Practice clock and journal. Original clip opens at 00:00:20.': ['घड़ी और लेनदेन अभ्यास के लिए हैं। मूल वीडियो 20 सेकंड पर खुलता है।', 'Time aur journal practice ke liye hain. Original clip 20 second par khulti hai.'],
+  'Review the clip and acknowledge the missing bank reference.': ['वीडियो देखें और बैंक हैश न मिलने की पुष्टि करें।', 'Clip dekhein aur bank hash na milne ki pushti karein.'],
+  'before the recording starts.': ['रिकॉर्डिंग शुरू होने से पहले।', 'recording shuru hone se pehle.'],
+  'outside the recording end.': ['रिकॉर्डिंग की अंतिम सीमा से बाहर।', 'recording ki end limit se bahar.'],
+  'Check both clocks or choose footage covering the bank time.': ['दोनों घड़ियाँ जाँचें या बैंक समय वाली रिकॉर्डिंग चुनें।', 'Dono clocks check karein ya bank time wali clip chunein.'],
+  'Sample video and time are ready.': ['नमूना वीडियो और समय तैयार हैं।', 'Sample video aur time ready hain.'],
+  'No sample clips are installed. Add a video to continue.': ['नमूना वीडियो उपलब्ध नहीं है। अपना वीडियो जोड़ें।', 'Sample clip nahi mili. Apna video add karein.'],
   'Drishti': ['दृष्टि', 'Drishti'],
   'ATM video review': ['एटीएम वीडियो समीक्षा', 'ATM video review'],
   'Case desk': ['मामला डेस्क', 'Case desk'],

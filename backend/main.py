@@ -16,6 +16,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import threading
 import tempfile
 import time
 import uuid
@@ -631,6 +632,8 @@ def auth_update_user(user_id: str, payload: AccountStatusRequest, request: Reque
 
 
 def _safe_mode(path: Path) -> dict:
+    if os.name == "nt":
+        return {"restricted": False, "mode": "Review Windows ACL"}
     try:
         mode = path.stat().st_mode & 0o777
         return {"restricted": mode & 0o077 == 0, "mode": f"{mode:04o}"}
@@ -2092,6 +2095,34 @@ def match_transaction_journal(payload: JournalMatchRequest) -> dict:
         "inClipCount": sum(1 for r in matched_rows if r["inClip"]),
         "queuedAnalyses": queued_ids,
         "rows": matched_rows[:100],
+    }
+
+
+judge_demo_lock = threading.Lock()
+JUDGE_DEMO_FILENAME = "BOM_1161_COLLEGE_CAMPUS_JAL_P_1161_COLLEGE_CAMPUS_MH_{679DF741-00A9-0004-BFF7-4F.mp4"
+JUDGE_DEMO_SHA256 = "72962af472fe94a4e18b1dfac39d281d6c0afc59845d1c372906e6f5d80929f9"
+
+
+@app.post("/api/demo/judges")
+def load_judge_demo() -> dict:
+    """Load the local College Campus clip with an explicitly simulated bank journal."""
+    source = store.ROOT / "big_data" / "PS04_demo_data" / "raw_videos" / "videos2" / JUDGE_DEMO_FILENAME
+    if not source.is_file():
+        raise HTTPException(404, f"College Campus demo video missing. Place {source.name} in big_data/PS04_demo_data/raw_videos/videos2.")
+    if not _matches_sha256(source, JUDGE_DEMO_SHA256):
+        raise HTTPException(409, "The demo file differs from the configured College Campus sample.")
+    name = "Judge demo - " + source.name
+    with judge_demo_lock:
+        clip = next((item for item in list_clips() if item["filename"] == name and item["sha256"] == JUDGE_DEMO_SHA256), None)
+        if clip is None:
+            clip = _ingest_local_file(source, name, "ATM-01")
+        if not clip["forensics"].get("bankFingerprint"):
+            clip["forensics"] = verify_bank_fingerprint(clip["id"], BankFingerprintRequest(sha256=""))
+    return {
+        "clips": [clip], "recommendedClipStart": "2026-11-07T13:07:44",
+        "recommendedClipTime": "00:00:20",
+        "sampleJournalCsv": "timestamp,txn_ref,atm_id,status\n2026-11-07T13:08:04,DEMO-TXN-001,ATM-01,DISPUTED",
+        "notice": "Practice transaction ready. Review the clip and acknowledge the missing bank reference.",
     }
 
 
