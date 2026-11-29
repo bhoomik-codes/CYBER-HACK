@@ -334,7 +334,11 @@ def _ingest_local_file(source_file: Path, original_name: str, camera_id: str, co
     analysis_digest = _file_sha256(playable_path)
     probe_data = forensics.probe_video_container(path)
     continuity = forensics.check_frame_continuity(playable_path)
-    forensics_payload = {"container": probe_data, "continuity": continuity}
+    forensics_payload = {
+        "container": probe_data,
+        "continuity": continuity,
+        "colorMode": forensics.video_color_mode(playable_path, duration, probe_data.get("pixFmt", "")),
+    }
 
     record = {
         "id": clip_id,
@@ -994,6 +998,9 @@ async def upload_clip(request: Request, filename: str, camera_id: str = "ATM-01"
             "container": await run_in_threadpool(forensics.probe_video_container, path),
             "continuity": await run_in_threadpool(forensics.check_frame_continuity, playable_path),
         }
+        forensics_payload["colorMode"] = await run_in_threadpool(
+            forensics.video_color_mode, playable_path, duration, forensics_payload["container"].get("pixFmt", ""),
+        )
         record = {
             "id": clip_id,
             "filename": original[:180],
@@ -1237,6 +1244,40 @@ def delete_clip(clip_id: str) -> dict:
     return {"deleted": clip_id, "removedAnalyses": len(analysis_ids)}
 
 
+class BankFingerprintRequest(BaseModel):
+    sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+
+
+@app.post("/api/clips/{clip_id}/bank-fingerprint")
+def verify_bank_fingerprint(clip_id: str, payload: BankFingerprintRequest) -> dict:
+    clip = _clip_or_404(clip_id)
+    supplied = payload.sha256.lower()
+    try:
+        current = _file_sha256(clip["source_path"])
+    except OSError as exc:
+        raise HTTPException(409, "The original uploaded file could not be read.") from exc
+    local_matches = hmac.compare_digest(current, clip["sha256"])
+    bank_matches = hmac.compare_digest(current, supplied)
+    result = {
+        "status": "match" if bank_matches and local_matches else "mismatch",
+        "bankSha256": supplied, "sourceSha256": current, "localMatchesIngest": local_matches, "checkedAt": now(),
+    }
+    metadata = store.json_load(clip["forensics_json"], {})
+    color_mode = metadata.get("colorMode") or forensics.video_color_mode(
+        Path(clip["path"]), clip["duration"], metadata.get("container", {}).get("pixFmt", ""),
+    )
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT forensics_json FROM clips WHERE id=?", (clip_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Clip no longer available.")
+        metadata = store.json_load(row["forensics_json"], {})
+        metadata.update(bankFingerprint=result, colorMode=color_mode)
+        db.execute("UPDATE clips SET forensics_json=? WHERE id=?", (json.dumps(metadata), clip_id))
+        store.append_audit(db, "clip.bank_fingerprint_checked", clip_id, json.dumps(result), result["checkedAt"])
+    return metadata
+
+
 @app.get("/api/clips/{clip_id}/integrity")
 def clip_integrity(clip_id: str) -> dict:
     clip = _clip_or_404(clip_id)
@@ -1387,7 +1428,7 @@ def list_analyses() -> list[dict]:
             "status": r["status"],
             "error": r["error"],
             "createdAt": r["created_at"],
-            "result": {key: value for key, value in store.json_load(r["result_json"], {}).items() if key != "candidates"},
+            "result": {key: value for key, value in store.json_load(r["result_json"], {}).items() if key not in {"candidates", "trackAppearance"}},
             "candidates": candidates_by_analysis[r["id"]],
         }
         for r in rows
@@ -2854,6 +2895,8 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
         p = Path(row["image_path"])
         if p.is_file():
             crop_hashes[row["id"]] = _file_sha256(p)
+    metadata = store.json_load(clip["forensics_json"], {})
+    bank_fingerprint = metadata.get("bankFingerprint")
     manifest = {
         "schema": "drishti.evidence.manifest.v1",
         "analysisId": analysis_id,
@@ -2865,6 +2908,8 @@ def _build_evidence_manifest(analysis_id: str) -> dict:
             "cameraId": clip["camera_id"],
             "sourceSha256": clip["sha256"],
             "analysisSha256": clip["analysis_sha256"],
+            **({"bankFingerprint": bank_fingerprint} if bank_fingerprint else {}),
+            **({"colorMode": metadata["colorMode"]} if metadata.get("colorMode") else {}),
         },
         "transaction": {
             "timeMode": record["timeMode"],
@@ -3132,6 +3177,14 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         [para("Export timestamp", styles["label"]), para(exported_at, styles["small"])],
         [para("Audit head", styles["label"]), para(audit_id, styles["small"])],
     ]
+    bank_fingerprint = signed["clip"].get("bankFingerprint")
+    if bank_fingerprint:
+        rows.insert(3, [para("Bank SHA-256 check", styles["label"]), para(
+            f"{bank_fingerprint['status']} | {bank_fingerprint['checkedAt']}", styles["small"],
+        )])
+    appearance_notes = [item["note"] for item in record.get("observations", []) if item["note"].startswith("Appearance cues (")]
+    if appearance_notes:
+        rows.insert(-2, [para("Appearance review", styles["label"]), para(appearance_notes[-1], styles["small"])])
     table = Table(rows, colWidths=[usable_width * .28, usable_width * .72], repeatRows=0, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#eeeeee")),

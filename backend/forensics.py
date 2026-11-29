@@ -133,6 +133,54 @@ def probe_video_container(path: Path) -> dict[str, Any]:
     }
 
 
+def video_color_mode(path: Path, duration: float, pix_fmt: str = "") -> str:
+    if pix_fmt.lower().startswith(("gray", "mono")):
+        return "grayscale"
+    cap = cv2.VideoCapture(str(path))
+    decoded = 0
+    try:
+        for fraction in (0, .1, .25, .5, .75, .9, .98):
+            if not seek_video_frame(cap, duration * fraction):
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                continue
+            decoded += 1
+            small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+            if float(((small.max(axis=2) - small.min(axis=2)) >= 12).mean()) >= .005:
+                return "color"
+    finally:
+        cap.release()
+    return "grayscale" if decoded >= 3 else "unknown"
+
+
+def appearance_cue(frame: np.ndarray, box, color_mode: str) -> dict:
+    height, width = frame.shape[:2]
+    x1, y1, x2, y2 = map(int, box[:4])
+    w, h = x2 - x1, y2 - y1
+    if not (0 < x1 < x2 < width and 0 < y1 < y2 < height and w >= 24 and h >= 80 and h >= 1.6 * w):
+        return {}
+    colors = {}
+    if color_mode == "color":
+        for name, top, bottom in (("Upper clothing", .25, .48), ("Trousers", .58, .79), ("Footwear area", .91, .98)):
+            region = frame[y1 + int(top * h):y1 + int(bottom * h), x1 + int(.3 * w):x1 + int(.7 * w)]
+            hsv = cv2.cvtColor(cv2.resize(region, (24, 24), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
+            hue, sat, value = cv2.split(hsv)
+            palette = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "brown", "gray", "white", "black")
+            labels = np.zeros(hue.shape, np.uint8)
+            for index, low, high in ((1, 8, 22), (2, 22, 38), (3, 38, 80), (4, 80, 100), (5, 100, 135), (6, 135, 170)):
+                labels[(hue >= low) & (hue < high)] = index
+            labels[(hue >= 8) & (hue < 28) & (value < 150)] = 7
+            labels[sat < 38] = 8
+            labels[(sat < 38) & (value >= 190)] = 9
+            labels[value < 48] = 10
+            counts = np.bincount(labels.ravel(), minlength=len(palette))
+            index = int(counts.argmax())
+            if counts[index] >= labels.size * .55:
+                colors[name] = palette[index]
+    return {"boxRatio": round(w / h, 2), "colors": colors}
+
+
 def check_frame_continuity(path: Path, max_samples: int = 48) -> dict[str, Any]:
     """Run a fast local continuity check for abrupt luminance splices or blackouts."""
     cap = cv2.VideoCapture(str(path))

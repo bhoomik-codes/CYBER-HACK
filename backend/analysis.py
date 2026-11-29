@@ -446,6 +446,8 @@ def run_analysis(analysis_id: str) -> None:
         byte_tracker = advanced_vision.new_tracker()
         tracking_engine = person_tracking_label(byte_tracker)
 
+        color_mode = store.json_load(clip["forensics_json"], {}).get("colorMode", "unknown")
+        appearance = {}
         while has_frame and sampled < MAX_SAMPLED_FRAMES:
             seconds = forensics.video_frame_time(cap)
             if seconds > end:
@@ -468,6 +470,16 @@ def run_analysis(analysis_id: str) -> None:
             else:
                 tracks = advanced_vision.track_people(byte_tracker, boxes, frame)
             height, width = frame.shape[:2]
+
+            if sampled % 3 == 1:
+                for tid, box in tracks:
+                    if tid <= 0:
+                        continue
+                    samples = appearance.setdefault(int(tid), [])
+                    if len(samples) < 5:
+                        cue = forensics.appearance_cue(frame, box, color_mode)
+                        if cue:
+                            samples.append({"time": round(seconds, 3), **cue})
 
             # Track terminal presence & shoulder-surfing proximity
             terminal_tracks = [
@@ -646,6 +658,7 @@ def run_analysis(analysis_id: str) -> None:
             "personWithoutFaceSamples": person_without_face_samples,
             "trackingEngine": tracking_engine,
             "peopleSeen": len(latest_time_by_track),
+            "trackAppearance": {tid: samples for tid, samples in appearance.items() if samples},
             "primaryTerminalTrack": primary_track,
             "candidateCount": len(candidates),
             "embeddingModel": embedding_type,
