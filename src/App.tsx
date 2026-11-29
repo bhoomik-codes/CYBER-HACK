@@ -1,7 +1,6 @@
 import ClipVisibilityPanel, { useClipVisibility } from './ClipVisibility';
 import LoginHeadline from './LoginHeadline';
 import Logo from './Logo';
-import GuidedWorkflow from './GuidedApp';
 import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
 import GeometryResearch from './GeometryResearch';
 import { LocaleProvider, ProductLanguage, useLocale } from './i18n';
@@ -22,13 +21,12 @@ import {
   LiveEvidenceResponse, LiveEvidenceSubject, LiveIncident, ReportsData, SecurityOverview, StreamDetection, StreamsResponse, WatchlistEntry,
 } from './api';
 
-type Page = 'surveillance' | 'desk' | 'detailed' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
+type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'visibility' | 'accounts' | 'security';
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
 const pageCopy: Record<Page, { title: string; subtitle: string }> = {
-  desk: { title: 'Case review', subtitle: 'Ek screen par ek kaam. Case se evidence sheet tak step by step chalein.' },
-  detailed: { title: 'Detailed case desk', subtitle: 'Advanced video and transaction controls.' },
+  desk: { title: 'ATM video review', subtitle: 'Review CCTV footage, transaction windows, face frames, and case evidence.' },
   surveillance: { title: 'Real-Time Detection Console (Local Sandbox)', subtitle: 'Optional real-time local/IP-Webcam AI monitor that collects suspicious scene & face DB evidence automatically and alerts on repeat appearances (no live bank CCTV link).' },
   intel: { title: 'Case intel & journey', subtitle: 'Multi-camera suspect reconstruction, live SFace watchlist & courtroom readiness brief.' },
   library: { title: 'Video library', subtitle: 'Four local evidence channels with upload, replace, delete, FFmpeg normalization & container forensics.' },
@@ -212,15 +210,14 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
   const navButtons = (
     <nav className="main-nav" aria-label="Main navigation">
-      <NavItem active={page === 'desk' || page === 'review'} label={t('Case review')} icon={<House size={15} />} onClick={() => { setPage('desk'); setSmallNavOpen(false); }} />
+      <NavItem active={page === 'desk' || page === 'review'} label={t('Case desk')} icon={<House size={15} />} onClick={() => { setPage('desk'); setSmallNavOpen(false); }} />
+      <NavItem active={page === 'library'} label={t('Saved videos')} icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
+      <NavItem active={page === 'search'} label={t('Face search')} icon={<ScanFace size={15} />} onClick={() => openSearch()} />
       <details className="more-nav">
         <summary>{t('More tools')} <ChevronDown size={14} /></summary>
         <div className="more-nav-list" onClick={(event) => {
           if ((event.target as HTMLElement).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open');
         }}>
-          <NavItem active={page === 'detailed'} label={t('Detailed case desk')} icon={<FolderOpen size={15} />} onClick={() => { setPage('detailed'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'library'} label={t('Saved videos')} icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
-          <NavItem active={page === 'search'} label={t('Face search')} icon={<ScanFace size={15} />} onClick={() => openSearch()} />
           <NavItem active={page === 'surveillance'} label={t('Live cameras')} icon={<Radio size={15} />} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'intel'} label={t('Case history')} icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'reports'} label={t('Reports')} icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
@@ -305,8 +302,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
               onToast={setToast}
             />
           )}
-          {page === 'desk' && <GuidedWorkflow user={user} />}
-          {page === 'detailed' && (
+          {page === 'desk' && (
             <CaseDesk
               clips={clips}
               cameras={cameras}
