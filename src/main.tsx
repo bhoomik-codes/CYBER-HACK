@@ -3,8 +3,7 @@ async function start() {
   if (path.startsWith('/security-portal')) {
     await import('./SecurityEntry');
   } else if (path === '/guide' || path.startsWith('/guide/')) {
-    window.history.replaceState({}, '', '/');
-    await import('./LegacyEntry');
+    await import('./GuidedEntry');
   } else if (path.startsWith('/legacy')) {
     await import('./LegacyEntry');
   } else {

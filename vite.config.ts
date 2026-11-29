@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const frontendPort = Number(process.env.DRISHTI_FRONTEND_PORT || 5175);
+const apiPort = Number(process.env.DRISHTI_API_PORT || 8000);
 
 export default defineConfig({
   plugins: [react()],
@@ -21,7 +22,7 @@ export default defineConfig({
       'Cross-Origin-Resource-Policy': 'same-origin',
     },
     proxy: {
-      '/api': 'http://127.0.0.1:8000',
+      '/api': `http://127.0.0.1:${apiPort}`,
       '/sec-api': 'http://127.0.0.1:8100',
     },
   },

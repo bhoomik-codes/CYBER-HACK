@@ -284,6 +284,8 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
             <div><h1>{t(pageMeta.title)}</h1><p>{t(pageMeta.subtitle)}</p></div>
             <div className="page-actions">
 
+              {page === 'desk' && <a className="button button-primary button-compact" href="/guide">Start guided review</a>}
+
               <button className="button button-outline button-compact" onClick={() => void refresh(false)} disabled={refreshing}>
                 <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
               </button>
