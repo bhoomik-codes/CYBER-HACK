@@ -86,9 +86,11 @@ def shutdown() -> None:
 @asynccontextmanager
 async def lifespan(_application: FastAPI):
     startup()
+    visibility_jobs.start()
     try:
         yield
     finally:
+        visibility_jobs.shutdown()
         shutdown()
 
 

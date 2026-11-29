@@ -84,14 +84,6 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
   const [clips, setClips] = useState<Clip[]>([]);
   const latestClipId = clips[0]?.id ?? '';
   const { data: latestVisibility } = useClipVisibility(latestClipId);
-  const reviewedVisibility = useRef('');
-  useEffect(() => {
-    if (latestVisibility?.possibleCover && reviewedVisibility.current !== latestClipId) {
-      reviewedVisibility.current = latestClipId;
-      setPage('visibility');
-    }
-  }, [latestClipId, latestVisibility]);
-
   const [cameras, setCameras] = useState<CameraSlot[]>([]);
   const [analyses, setAnalyses] = useState<Analysis[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -267,6 +259,11 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
           <div className="top-tabs-row">
             {navButtons}
+            {latestVisibility?.possibleCover && page !== 'visibility' && (
+              <button type="button" className="button button-outline button-compact" onClick={() => setPage('visibility')}>
+                Review possible face covering
+              </button>
+            )}
 
           </div>
         </div>

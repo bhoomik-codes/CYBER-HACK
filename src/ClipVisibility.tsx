@@ -10,14 +10,20 @@ export function useClipVisibility(clipId: string) {
     if (!clipId) return;
     let active = true;
     let timer: number | undefined;
+    let retryDelay = 1200;
     async function poll() {
       try {
         const data = await api.clipVisibility(clipId);
         if (!active) return;
+        retryDelay = 1200;
+        setError('');
         setResult({ id: clipId, data });
         if (data.state === 'queued' || data.state === 'running') timer = window.setTimeout(poll, 1200);
       } catch (cause) {
-        if (active) setError(cause instanceof Error ? cause.message : 'Visibility scan unavailable.');
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : 'Visibility scan unavailable.');
+        timer = window.setTimeout(poll, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10000);
       }
     }
     void poll();
@@ -36,6 +42,8 @@ export default function ClipVisibilityPanel({ clips }: { clips: Clip[] }) {
   const index = frameIndex ?? Math.max(0, frames.findIndex((frame) => frame.possibleCover));
   const frame = frames[index];
 
+  useEffect(() => { setFrameIndex(undefined); }, [clip?.id]);
+
   useEffect(() => {
     if (video.current && frame?.seconds != null) video.current.currentTime = frame.seconds;
   }, [frame]);
@@ -45,7 +53,6 @@ export default function ClipVisibilityPanel({ clips }: { clips: Clip[] }) {
   return <>
     <label>Recording <select value={clip.id} onChange={(event) => {
       setSelection(event.target.value);
-      setFrameIndex(undefined);
     }}>{clips.map((item) => <option key={item.id} value={item.id}>{item.filename}</option>)}</select></label>
     {error && <p role="alert">{error}</p>}
     {data?.state === 'not scheduled' && <p>No scan is available. Uploads are screened when the optional model is installed and a worker slot is available.</p>}
@@ -53,7 +60,12 @@ export default function ClipVisibilityPanel({ clips }: { clips: Clip[] }) {
     {(data?.state === 'queued' || data?.state === 'running') && <p role="status">{data.state} · {data.sampled} sample frames processed</p>}
     <div className="clip-visibility-columns">
       <section><h2>Source playback</h2>
-        <video key={clip.id} ref={video} src={clip.videoUrl} controls preload="metadata" style={{ width: '100%' }} />
+        {clip.previewReady
+          ? <video key={clip.id} ref={video} src={clip.videoUrl} controls preload="metadata" style={{ width: '100%' }} />
+          : <>
+            {clip.posterUrl && <img src={clip.posterUrl} alt="Recording preview" style={{ width: '100%' }} />}
+            <p>Playback is unavailable. Export a browser-compatible MP4 (H.264) from the recorder or use the available scan samples below.</p>
+          </>}
         <div className="clip-visibility-timeline">{frames.map((item, i) => <button key={item.requestedFrame} type="button"
           aria-pressed={i === index} onClick={() => setFrameIndex(i)}>
           {item.seconds == null ? `Frame ${item.decodedFrame ?? item.requestedFrame}` : `${item.seconds.toFixed(2)} s`}

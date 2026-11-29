@@ -6,7 +6,7 @@ from importlib.metadata import version
 import logging
 import os
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from time import perf_counter
 
 from backend.store import ROOT
@@ -115,8 +115,27 @@ def scan_clip(path, adapter, progress=lambda count: None):
 class VisibilityJobs:
     def __init__(self):
         self.jobs = {}
-        self.lock = Lock()
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face-visibility")
+        self.futures = {}
+        self.lock = RLock()
+        self.executor = None
+
+    def start(self):
+        with self.lock:
+            if self.executor is None:
+                self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face-visibility")
+
+    def shutdown(self):
+        with self.lock:
+            executor, self.executor = self.executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _finished(self, clip_id, future):
+        with self.lock:
+            if self.futures.get(clip_id) is future:
+                del self.futures[clip_id]
+                if future.cancelled():
+                    self.jobs.pop(clip_id, None)
 
     def get(self, clip_id):
         with self.lock:
@@ -125,12 +144,15 @@ class VisibilityJobs:
     def remove(self, clip_id):
         with self.lock:
             self.jobs.pop(clip_id, None)
+            future = self.futures.get(clip_id)
+            if future is not None:
+                future.cancel()
 
     def queue(self, clip):
         clip_id = clip["id"]
         path = Path(os.environ.get("DRISHTI_FACE_LANDMARKER", ROOT / "models" / "face_landmarker.task"))
         with self.lock:
-            if clip_id in self.jobs:
+            if self.executor is None or clip_id in self.jobs or clip_id in self.futures or len(self.futures) >= MAX_JOBS:
                 return
             if not path.is_file():
                 return
@@ -141,7 +163,9 @@ class VisibilityJobs:
                 del self.jobs[finished]
             job = {"state": "queued", "sampled": 0}
             self.jobs[clip_id] = job
-            self.executor.submit(self.run, clip, path, job)
+            future = self.executor.submit(self.run, clip, path, job)
+            self.futures[clip_id] = future
+            future.add_done_callback(lambda done: self._finished(clip_id, done))
 
     def run(self, clip, path, job):
         def update(**values):
