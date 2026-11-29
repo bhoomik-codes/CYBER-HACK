@@ -1450,6 +1450,7 @@ def get_analysis(analysis_id: str) -> dict:
         "clipId": row["clip_id"],
         "clipName": clip["filename"],
         "cameraId": clip["camera_id"],
+        "imageMode": store.json_load(clip.get("forensics_json"), {}).get("colorMode", "unknown"),
         "transactionTime": row["transaction_time"],
         "transactionRef": row["transaction_ref"],
         "transactionOffsetSeconds": offset,

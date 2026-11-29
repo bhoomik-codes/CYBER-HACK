@@ -138,6 +138,7 @@ export type Analysis = {
   clipId: string;
   clipName: string;
   cameraId?: string;
+  imageMode?: 'color' | 'grayscale' | 'unknown';
   transactionTime: string;
   transactionRef: string;
   transactionOffsetSeconds?: number | null;
@@ -519,6 +520,18 @@ export const api = {
   deleteClip: (id: string) => request(`/clips/${id}`, { method: 'DELETE' }),
   verifyBankFingerprint: (id: string, sha256: string) =>
     request<ClipForensics>(`/clips/${id}/bank-fingerprint`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sha256 }) }),
+  compareBankFootprint: async (id: string, sha256: string) => {
+    const result = await request<ClipForensics>(`/clips/${id}/bank-fingerprint`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sha256 }) });
+    const fingerprint = result.bankFingerprint;
+    if (!fingerprint) throw new Error('Bank fingerprint comparison did not return a verification result.');
+    const status = fingerprint.status === 'match' ? 'match' : fingerprint.localMatchesIngest ? 'bank_mismatch' : 'source_changed';
+    const meaning = status === 'match'
+      ? 'Uploaded source bytes match the bank-provided SHA-256 fingerprint.'
+      : status === 'source_changed'
+        ? 'Current source bytes differ from the ingest fingerprint; preserve the file and investigate the change.'
+        : 'Uploaded source bytes do not match the supplied bank fingerprint. This alone does not prove tampering; a different export or fingerprinting scope may explain the mismatch.';
+    return { clipId: id, expectedSha256: fingerprint.bankSha256, sourceSha256: fingerprint.sourceSha256, status, checkedAt: fingerprint.checkedAt, meaning } as const;
+  },
   integrity: (id: string) => request<{ verified: boolean; sourceMatches: boolean; analysisMatches: boolean; sourceSha256: string; analysisSha256: string; normalized: boolean; checkedAt: string; notice: string }>(`/clips/${id}/integrity`),
 };
 
