@@ -87,6 +87,28 @@ const guideLabels: Record<string, [string, string]> = {
   '“Pakka nahi” chunein. Galat identity confirm karne ki zaroorat nahi hai.': ['Choose “Not sure”. Do not confirm an uncertain identity.', '“पक्का नहीं” चुनें। अनिश्चित पहचान पक्की करने की ज़रूरत नहीं।'],
   'Match ka matlab kya hai?': ['What does a match mean?', 'मेल का मतलब क्या है?'],
   '“Possible match” sirf ek lead hai. Officer ko original videos khud dekhne honge.': ['“Possible match” is only a lead. The officer must check the original videos.', '“संभावित मेल” केवल सुराग है। अधिकारी को मूल वीडियो खुद देखने होंगे।'],
+  'Naya case shuru karein? Is screen ka saved progress hat jayega.': ['Start a new case? Saved progress on this screen will be cleared.', 'नया मामला शुरू करें? इस स्क्रीन की सहेजी प्रगति मिट जाएगी।'],
+  'वीडियो की जाँच हो रही है…': ['Checking the video…', 'वीडियो की जाँच हो रही है…'],
+  'वीडियो फ़ाइल चुनने के लिए यहाँ दबाएँ': ['Choose a video file', 'वीडियो फ़ाइल चुनने के लिए यहाँ दबाएँ'],
+  'फ़ाइल भेजी जा रही है।': ['Uploading the file.', 'फ़ाइल भेजी जा रही है।'],
+  'फ़ाइल पहुँच गई है। वीडियो का प्रारूप और गुणवत्ता जाँचे जा रहे हैं। बड़ी रिकॉर्डिंग में कुछ मिनट लग सकते हैं।': ['Upload finished. Checking the video format and quality. Large recordings may take a few minutes.', 'फ़ाइल पहुँच गई है। वीडियो का प्रकार और गुणवत्ता जाँचे जा रहे हैं। बड़ी रिकॉर्डिंग में कुछ मिनट लग सकते हैं।'],
+  'Code match hua. Bank aur uploaded file ek jaisi hain.': ['Codes match. The bank file and uploaded file are the same.', 'कोड मिले। बैंक और अपलोड की फ़ाइल एक जैसी हैं।'],
+  'Code match nahi hua. Bank se isi video export ka code dobara maangein.': ['Codes do not match. Ask the bank for the code of this exact video export.', 'कोड नहीं मिले। बैंक से इसी वीडियो का कोड दोबारा माँगें।'],
+  'जाँच शुरू हो रही है…': ['Starting scan…', 'जाँच शुरू हो रही है…'],
+  'वीडियो जाँच पूरी हुई': ['Video scan finished', 'वीडियो जाँच पूरी हुई'],
+  'वीडियो जाँच पूरी नहीं हुई': ['Video scan failed', 'वीडियो जाँच पूरी नहीं हुई'],
+  'वीडियो जाँचा जा रहा है': ['Scanning video', 'वीडियो जाँचा जा रहा है'],
+  'जाँच कतार में है': ['Scan is queued', 'जाँच कतार में है'],
+  'चित्रों की जाँच हो रही है': ['Checking frames', 'चित्रों की जाँच हो रही है'],
+  'त्वरित जाँच': ['Quick scan', 'त्वरित जाँच'],
+  'विस्तृत जाँच': ['Detailed scan', 'विस्तृत जाँच'],
+  'Detailed scan karein': ['Run detailed scan', 'विस्तृत जाँच करें'],
+  'जाँच पूरी हुई। नीचे चेहरे के चित्रों की तुलना करें।': ['Scan finished. Compare the face pictures below.', 'जाँच पूरी हुई। नीचे चेहरे के चित्रों की तुलना करें।'],
+  'इस समयावधि में चेहरे का चित्र नहीं मिला। वीडियो का दूसरा समय आज़माएँ।': ['No face found in this time range. Try another time in the video.', 'इस समय में चेहरे का चित्र नहीं मिला। वीडियो का दूसरा समय आज़माएँ।'],
+  'क्लिप की जाँच नहीं हो सकी।': ['Could not scan the clip.', 'रिकॉर्डिंग की जाँच नहीं हो सकी।'],
+  'पुष्टि नहीं': ['Not confirmed', 'पुष्टि नहीं'],
+  'लंबित': ['Pending', 'लंबित'],
+  'अनुपलब्ध': ['Unavailable', 'अनुपलब्ध'],
   'Video chunein': ['Choose a video', 'वीडियो चुनें'],
   'ATM ka video ya DVR export upload karein. Original file local machine par rakhi jayegi.': ['Upload the ATM video or DVR export. Keep the original file on this machine.', 'ATM वीडियो या DVR रिकॉर्डिंग अपलोड करें। मूल फ़ाइल इस मशीन पर सुरक्षित रहेगी।'],
   'Pehle se available': ['Already uploaded', 'पहले से अपलोड'],
@@ -334,20 +356,20 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
   });
   const scanMode = analysis?.result.scanMode ?? (draft.quickScan ? 'quick' : 'detailed');
 
-  return <div className="guided-flow"><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>{guideText("Jaanch ka raasta")}</p>{stepNames.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 > 3 && !bankVerified || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>STEP {draft.step} / 9</span><button type="button" onClick={() => setHelpOpen(true)}>{guideText("Help / FAQ")}</button><button onClick={() => { if (window.confirm('Naya case shuru karein? Is screen ka saved progress hat jayega.')) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>{guideText("Naya case")}</button></div>{error && <div role="alert" className="error">{error}</div>}
+  return <div className="guided-flow"><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>{guideText("Jaanch ka raasta")}</p>{stepNames.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 > 3 && !bankVerified || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>{language === 'hi' ? 'चरण' : language === 'en' ? 'STEP' : 'STEP'} {draft.step} / 9</span><button type="button" onClick={() => setHelpOpen(true)}>{guideText("Help / FAQ")}</button><button onClick={() => { if (window.confirm(guideText('Naya case shuru karein? Is screen ka saved progress hat jayega.'))) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>{guideText("Naya case")}</button></div>{error && <div role="alert" className="error">{error}</div>}
     {draft.step === 1 && <section className="task"><h1>{guideText("Naya case shuru karein")}</h1><p>{guideText("Case number aur ATM ID likhein. Baaki cheezein agle screens par aayengi.")}</p><div className="fields"><label>{guideText("Case number")}<input value={draft.caseNumber} onChange={(e) => update({ caseNumber: e.target.value })} placeholder="Jaise FIR-2026-014" maxLength={40} /></label><label>ATM ID<input value={draft.atmId} onChange={(e) => update({ atmId: e.target.value })} placeholder="Jaise ATM-014" maxLength={40} /></label></div><button className="primary" disabled={!draft.caseNumber.trim() || !draft.atmId.trim()} onClick={() => go(2)}>{guideText("Aage badhein")} <span>→</span></button></section>}
     {draft.step === 2 && <section className="task">
       <h1>{guideText("Video chunein")}</h1>
       <p>{guideText("ATM ka video ya DVR export upload karein. Original file local machine par rakhi jayegi.")}</p>
       <label className="upload-zone">
         <span className="upload-symbol">↑</span>
-        <strong>{uploading ? uploadPercent < 100 ? `Video upload ho raha hai: ${uploadPercent}%` : 'वीडियो की जाँच हो रही है…' : 'वीडियो फ़ाइल चुनने के लिए यहाँ दबाएँ'}</strong>
+        <strong>{uploading ? uploadPercent < 100 ? `${guideText('Video upload ho raha hai')}: ${uploadPercent}%` : guideText('वीडियो की जाँच हो रही है…') : guideText('वीडियो फ़ाइल चुनने के लिए यहाँ दबाएँ')}</strong>
         <small>{guideText("MP4, AVI, MOV, MKV ya DVR export. Max 20 GB.")}</small>
         <input type="file" accept="video/*,.dav,.h264,.264,.asf,.ts,.m4v,.vob" disabled={busy} onChange={(e) => { upload(e.target.files?.[0]); e.currentTarget.value = ''; }} />
       </label>
       {uploading && <div className="upload-progress" role="status">
         <progress max={100} value={uploadPercent} aria-label="Video upload progress" />
-        <p>{uploadPercent < 100 ? 'फ़ाइल भेजी जा रही है।' : 'फ़ाइल पहुँच गई है। वीडियो का प्रारूप और गुणवत्ता जाँचे जा रहे हैं। बड़ी रिकॉर्डिंग में कुछ मिनट लग सकते हैं।'}</p>
+        <p>{uploadPercent < 100 ? guideText('फ़ाइल भेजी जा रही है।') : guideText('फ़ाइल पहुँच गई है। वीडियो का प्रारूप और गुणवत्ता जाँचे जा रहे हैं। बड़ी रिकॉर्डिंग में कुछ मिनट लग सकते हैं।')}</p>
         <small>{Math.floor(uploadSeconds / 60)} min {uploadSeconds % 60} sec hue</small>
         <button type="button" className="secondary" onClick={() => uploadController.current?.abort()}>{guideText("Wait rok dein")}</button>
       </div>}
@@ -373,8 +395,8 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
         </div>
         <button type="button" className="secondary" disabled={busy || !/^[0-9a-f]{64}$/i.test(bankDigest.trim())} onClick={verifyBankDigest}>{guideText("File code milayein")}</button>
         {bankCheck && bankDigest.trim().toLowerCase() === bankCheck.bankSha256 && <div className={bankCheck.status === 'match' ? 'notice' : 'error'} role="status">
-          {bankCheck.status === 'match' ? 'Code match hua. Bank aur uploaded file ek jaisi hain.'
-            : 'Code match nahi hua. Bank se isi video export ka code dobara maangein.'} Checked {bankCheck.checkedAt}.
+          {guideText(bankCheck.status === 'match' ? 'Code match hua. Bank aur uploaded file ek jaisi hain.'
+            : 'Code match nahi hua. Bank se isi video export ka code dobara maangein.')} {bankCheck.checkedAt}.
         </div>}
         <button className="primary" disabled={busy || !clip.previewReady || !bankVerified} onClick={() => go(4)}>{guideText("Video ka time milayein")}</button>
       </> : <p>{guideText("Upload or select footage to continue.")}</p>}
@@ -395,15 +417,15 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
       <label>{guideText("Scan mode")}<select value={draft.quickScan ? 'quick' : 'detailed'} onChange={(event) => update({ quickScan: event.target.value === 'quick' })}>
         <option value="quick">{guideText("Quick scan")}</option><option value="detailed">{guideText("Detailed scan")}</option>
       </select><small>{guideText("Quick scan kam frames check karta hai. Chehra kuch pal ke liye dikhe toh Detailed scan chunein.")}</small></label>
-    </div><button className="primary" disabled={busy || !incidentInside || !bankVerified} onClick={scan}>{busy ? 'जाँच शुरू हो रही है…' : 'Video scan karein →'}</button><Back onClick={() => go(3)} /></section>}
+    </div><button className="primary" disabled={busy || !incidentInside || !bankVerified} onClick={scan}>{guideText(busy ? 'जाँच शुरू हो रही है…' : 'Video scan karein →')}</button><Back onClick={() => go(3)} /></section>}
     {draft.step === 5 && <section className="task">
-      <h1>{analysis?.status === 'completed' ? 'वीडियो जाँच पूरी हुई' : analysis?.status === 'failed' ? 'वीडियो जाँच पूरी नहीं हुई' : 'वीडियो जाँचा जा रहा है'}</h1>
-      <p>{scanMode === 'quick' ? 'त्वरित जाँच' : 'विस्तृत जाँच'} · {draft.transactionTime} ke aas paas ±{draft.windowSeconds} sec.</p>
+      <h1>{guideText(analysis?.status === 'completed' ? 'वीडियो जाँच पूरी हुई' : analysis?.status === 'failed' ? 'वीडियो जाँच पूरी नहीं हुई' : 'वीडियो जाँचा जा रहा है')}</h1>
+      <p>{guideText(scanMode === 'quick' ? 'त्वरित जाँच' : 'विस्तृत जाँच')} · {draft.transactionTime} ±{draft.windowSeconds} sec.</p>
       <div className="scan-box" role="status">
         {analysis?.status === 'completed' ? <strong>{analysis.result.peopleSeen || 0} person tracks · {analysis.candidates.length} face frames</strong>
           : analysis?.status === 'failed' ? <strong>{analysis.error}</strong>
           : <>
-            <strong>{analysis?.status === 'queued' ? 'जाँच कतार में है' : 'चित्रों की जाँच हो रही है'}</strong>
+            <strong>{guideText(analysis?.status === 'queued' ? 'जाँच कतार में है' : 'चित्रों की जाँच हो रही है')}</strong>
             {analysis?.status === 'running' && <><progress aria-label="Scan progress" max={100} value={analysis.result.progressPercent ?? 0} />
               <span>{analysis.result.progressPercent ?? 0}% · {analysis.result.sampledFrames ?? 0} frames checked</span></>}
             {analysis?.status === 'queued' && <span>{guideText("Pichhla scan khatam hote hi yeh scan shuru hoga.")}</span>}
@@ -412,17 +434,17 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
       {analysis?.status === 'completed' && <button className="primary" onClick={() => go(6)}>{guideText("Person dekhein →")}</button>}
       {analysis?.status === 'failed' && <button className="secondary" onClick={() => go(4)}>{guideText("Time badal kar dobara karein")}</button>}
       {analysis?.status === 'completed' && analysis.result.scanMode === 'quick' &&
-        <button className="back" onClick={() => { update({ quickScan: false }); go(4); }}>Detailed scan karein</button>}
+        <button className="back" onClick={() => { update({ quickScan: false }); go(4); }}>{guideText('Detailed scan karein')}</button>}
       <Back onClick={() => go(4)} />
     </section>}
     {draft.step === 6 && <section className="task">
       <h1>{guideText("Transaction wala person kaun ho sakta hai?")}</h1>
       <p>{guideText("Face aur poora scene dekhkar khud faisla karein. Sirf photo se identity confirm nahi hoti.")}</p>
-      {analysis?.result.primaryTerminalTrack != null && <div className="notice">System ko ATM ke paas Person {analysis.result.primaryTerminalTrack} relevant laga. Yeh sirf suggestion hai.</div>}
+      {analysis?.result.primaryTerminalTrack != null && <div className="notice">{language === 'en' ? `The system suggests person ${analysis.result.primaryTerminalTrack} near the ATM. Check the video yourself.` : language === 'hi' ? `सिस्टम को ATM के पास व्यक्ति ${analysis.result.primaryTerminalTrack} दिखा। यह केवल सुझाव है।` : `System ko ATM ke paas Person ${analysis.result.primaryTerminalTrack} relevant laga. Yeh sirf suggestion hai.`}</div>}
       {candidates.length ? <div className="person-review-list">{candidates.slice(0, 6).map((item) => <article className={draft.selectedId === item.id ? 'person-review-row chosen' : 'person-review-row'} key={item.id}>
         <button type="button" className="person-review-choice" aria-pressed={draft.selectedId === item.id} onClick={() => update({ selectedId: item.id, uncertain: false })}>
           <img src={item.imageUrl} alt={`Person ${item.trackId} ka face crop`} />
-          <span className="person-review-copy"><strong>Person {item.trackId}</strong><small>Video time {item.timeLabel}</small><small>Frame quality {Math.round(item.score)}/100</small><em>{draft.selectedId === item.id ? 'Aapne chuna hai' : 'Chunne ke liye dabayein'}</em></span>
+          <span className="person-review-copy"><strong>{language === 'hi' ? 'व्यक्ति' : 'Person'} {item.trackId}</strong><small>{language === 'hi' ? 'वीडियो समय' : 'Video time'} {item.timeLabel}</small><small>{language === 'hi' ? 'चित्र गुणवत्ता' : 'Frame quality'} {Math.round(item.score)}/100</small><em>{guideText(draft.selectedId === item.id ? 'Aapne chuna hai' : 'Chunne ke liye dabayein')}</em></span>
         </button>
         <button type="button" className="person-review-open" onClick={() => setInspectedCandidate(item)}>{guideText("Poora scene dekhein ↗")}</button>
       </article>)}</div> : <div className="notice">{guideText("Saaf chehra nahi mila. “Pakka nahi” chun sakte hain.")}</div>}
@@ -430,9 +452,9 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
       <div className="actions person-review-actions"><button className="secondary" disabled={busy} onClick={() => confirm()}>{guideText("Pakka nahi")}</button><button className="primary" disabled={busy || !selected} onClick={() => confirm(selected)}>{guideText("Is person ko chunein →")}</button></div>
       <Back onClick={() => go(5)} />
     </section>}
-    {draft.step === 7 && <section className="task"><h1>{showAppearance ? 'Chehra saaf nahi? Kapde aur scene dekhein' : 'Best frames dekhein'}</h1>
-    {selected && !draft.uncertain && <label><input type="checkbox" checked={showAppearance}
-      onChange={(event) => update({ faceUnavailable: event.target.checked })} /> Chehra saaf nahi dikh raha</label>}
+    {draft.step === 7 && <section className="task"><h1>{guideText(showAppearance ? 'Chehra saaf nahi? Kapde aur scene dekhein' : 'Best frames dekhein')}</h1>
+      {selected && !draft.uncertain && <label><input type="checkbox" checked={showAppearance}
+      onChange={(event) => update({ faceUnavailable: event.target.checked })} /> {guideText('Chehra saaf nahi dikh raha')}</label>}
     {showAppearance && <>
       {!selected?.trackId && Object.keys(trackAppearance).length > 0 && <label>Video mein person chunein
         <select value={appearanceTrack} onChange={(event) => update({ appearanceTrack: event.target.value })}>
@@ -482,9 +504,9 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
         <button className="secondary" type="submit" disabled={busy || scanningExtra}>{guideText("Dusri clip scan karein")}</button>
       </form>}
       {scanningExtra && !error && <p role="status">{guideText("Dusri clip scan ho rahi hai…")}</p>}
-      {activeExtraAnalysis?.status === 'failed' && <p role="alert">{activeExtraAnalysis.error || 'क्लिप की जाँच नहीं हो सकी।'}</p>}
+      {activeExtraAnalysis?.status === 'failed' && <p role="alert">{activeExtraAnalysis.error || guideText('क्लिप की जाँच नहीं हो सकी।')}</p>}
       {activeExtraAnalysis?.status === 'completed' && <p role="status">
-        {activeExtraAnalysis.candidates.some((crop) => crop.trackId > 0) ? 'जाँच पूरी हुई। नीचे चेहरे के चित्रों की तुलना करें।' : 'इस समयावधि में चेहरे का चित्र नहीं मिला। वीडियो का दूसरा समय आज़माएँ।'}
+        {guideText(activeExtraAnalysis.candidates.some((crop) => crop.trackId > 0) ? 'जाँच पूरी हुई। नीचे चेहरे के चित्रों की तुलना करें।' : 'इस समयावधि में चेहरे का चित्र नहीं मिला। वीडियो का दूसरा समय आज़माएँ।')}
       </p>}
       {selected && <button className="secondary" type="button" disabled={busy} onClick={() => void run(async () => {
         const result = await api.search(selected.id);
@@ -499,7 +521,7 @@ export default function GuidedWorkflow({ user }: { user: AuthUser }) {
         : <><h2>{guideText("Best face from 4–5 frames")}</h2><p>{guideText("Pehli clip mein ek tracked face chunein.")}</p></>}
     </div>
     <button className="primary" onClick={() => go(9)}>{guideText("Evidence sheet par jaayein →")}</button><Back onClick={() => go(7)} /></section>}
-    {draft.step === 9 && <section className="task"><h1>{guideText("Evidence sheet")}</h1><p>{guideText("Download se pehle officer ka review check karein.")}</p><div className="summary"><div><span>Case</span><strong>{draft.caseNumber}</strong></div><div><span>ATM ID</span><strong>{draft.atmId}</strong></div><div><span>Video</span><strong>{clip?.filename || 'अनुपलब्ध'}</strong></div><div><span>{guideText("Officer ka choice")}</span><strong>{draft.uncertain ? 'पुष्टि नहीं' : selected ? `Person ${selected.trackId}` : 'लंबित'}</strong></div></div><div className="notice">{guideText("Yeh generated sheet local review record hai. Officer ko source video aur facts alag se verify karne honge.")}</div>{draft.reviewed && analysis?.status === 'completed' && <a className="secondary" href={`/api/evidence/${analysis.id}/manifest.json`} download>{guideText("Download manifest")}</a>}{draft.reviewed && analysis?.status === 'completed' ? <a className="primary download" href={`/api/evidence/${analysis.id}.pdf`} download>{guideText("Evidence sheet download karein ↓")}</a> : <p className="error">{guideText("Officer review poora hone ke baad download milega.")}</p>}{reviewPicture && !showAppearance && reviewPicture.analysisId === analysis?.id && reviewPicture.trackId === selected?.trackId &&
+    {draft.step === 9 && <section className="task"><h1>{guideText("Evidence sheet")}</h1><p>{guideText("Download se pehle officer ka review check karein.")}</p><div className="summary"><div><span>Case</span><strong>{draft.caseNumber}</strong></div><div><span>ATM ID</span><strong>{draft.atmId}</strong></div><div><span>Video</span><strong>{clip?.filename || guideText('अनुपलब्ध')}</strong></div><div><span>{guideText("Officer ka choice")}</span><strong>{draft.uncertain ? guideText('पुष्टि नहीं') : selected ? `Person ${selected.trackId}` : guideText('लंबित')}</strong></div></div><div className="notice">{guideText("Yeh generated sheet local review record hai. Officer ko source video aur facts alag se verify karne honge.")}</div>{draft.reviewed && analysis?.status === 'completed' && <a className="secondary" href={`/api/evidence/${analysis.id}/manifest.json`} download>{guideText("Download manifest")}</a>}{draft.reviewed && analysis?.status === 'completed' ? <a className="primary download" href={`/api/evidence/${analysis.id}.pdf`} download>{guideText("Evidence sheet download karein ↓")}</a> : <p className="error">{guideText("Officer review poora hone ke baad download milega.")}</p>}{reviewPicture && !showAppearance && reviewPicture.analysisId === analysis?.id && reviewPicture.trackId === selected?.trackId &&
       <div><a className="secondary" href={reviewPicture.result.imageUrl} download="drishti-final-face.png">{guideText("Review picture PNG download karein")}</a></div>}
       <Back onClick={() => go(8)} /></section>}
   </main></div>{inspectedCandidate && <FrameInspector candidate={inspectedCandidate} clip={clips.find((item) => item.id === inspectedCandidate.clipId)} onClose={() => setInspectedCandidate(null)} />}{helpOpen && <div className="help-overlay" role="dialog" aria-modal="true" aria-label="Help and FAQ"><div className="help-dialog"><button className="help-close" onClick={() => setHelpOpen(false)} aria-label="Close help">×</button><h2>{guideText("Madad chahiye?")}</h2><p>{guideText("Har screen par sirf ek kaam karein. Pichhe jaane se saved case nahi mitta.")}</p><details><summary>{guideText("DVR video nahi chal raha?")}</summary><p>{guideText("DVR software mein MP4 (H.264) export karke phir upload karein. Original file apne paas rakhein.")}</p></details><details><summary>{guideText("Bank ka file code match nahi ho raha?")}</summary><p>{guideText("Bank se isi video export ka SHA-256 code maangein. Code alag ho toh file dobara check ya upload karein.")}</p></details><details><summary>{guideText("Bank aur CCTV time alag hain?")}</summary><p>{guideText("“Video ka time milayein” screen par CCTV video ka start time aur transaction ka time dein.")}</p></details><details><summary>{guideText("Chehra saaf nahi hai?")}</summary><p>{guideText("“Pakka nahi” chunein. Galat identity confirm karne ki zaroorat nahi hai.")}</p></details><details><summary>{guideText("Match ka matlab kya hai?")}</summary><p>{guideText("“Possible match” sirf ek lead hai. Officer ko original videos khud dekhne honge.")}</p></details></div></div>}</div>;

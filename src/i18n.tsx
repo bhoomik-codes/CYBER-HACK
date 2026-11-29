@@ -13,6 +13,7 @@ const translations: Record<string, [string, string]> = {
   'Back to case review': ['मामले की जाँच पर लौटें', 'Case review par wapas'],
   'Saved videos': ['सहेजे गए वीडियो', 'Saved videos'],
   'Face search': ['चेहरा खोज', 'Face search'],
+  'CCTV visibility': ['CCTV में स्पष्टता', 'CCTV visibility'],
   'More tools': ['अन्य उपकरण', 'More tools'],
   'Language': ['भाषा', 'Language'],
   'Case history': ['मामलों का इतिहास', 'Case history'],
