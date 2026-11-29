@@ -1871,9 +1871,9 @@ def search_candidate(payload: SearchRequest) -> dict:
         rows = db.execute(
             """SELECT c.*, clips.filename, clips.sha256 AS source_hash
                FROM candidates c JOIN clips ON clips.id=c.clip_id
-               WHERE c.clip_id != ? AND (? = '' OR clips.sha256 != ?)
+               WHERE c.clip_id != ?
                  AND c.review_status != 'rejected' ORDER BY c.score DESC""",
-            (query["clip_id"], source_hash, source_hash),
+            (query["clip_id"],),
         ).fetchall()
     matches = []
     seen = set()
@@ -1881,7 +1881,7 @@ def search_candidate(payload: SearchRequest) -> dict:
         candidate = dict(row)
         if not _searchable_face(candidate):
             continue
-        key = (candidate["source_hash"] or candidate["clip_id"],
+        key = (candidate["clip_id"],
                candidate["frame_seconds"], candidate["descriptor_json"])
         if key in seen:
             continue
@@ -1889,7 +1889,9 @@ def search_candidate(payload: SearchRequest) -> dict:
         vector = store.json_load(candidate["descriptor_json"], [])
         score = analysis.descriptor_similarity(target, vector)
         if score is not None and score >= payload.threshold:
-            matches.append({**_public_candidate(candidate), "similarity": round(score * 100, 1), "filename": candidate["filename"]})
+            matches.append({**_public_candidate(candidate), "similarity": round(score * 100, 1),
+                            "filename": candidate["filename"],
+                            "sameSourceVideo": bool(source_hash and candidate["source_hash"] == source_hash)})
     matches.sort(key=lambda item: item["similarity"], reverse=True)
     method = "SFace 128-D face embedding cosine similarity" if len(target) == 128 else "Unavailable identity embedding"
     with store.connect() as db:
@@ -1904,7 +1906,8 @@ def search_candidate(payload: SearchRequest) -> dict:
         "queryCandidateId": query["id"],
         "embeddingType": "sface_128d" if len(target) == 128 else "unavailable",
         "matches": matches[: payload.limit],
-        "notice": f"{method}. Results are review candidates only — not identity verification or guilt confirmation.",
+        "notice": f"{method}. Search uses saved scan embeddings; scan new uploads first. "
+                  "Same-source copies are labelled. Results require officer review, not identity verification.",
     }
 
 

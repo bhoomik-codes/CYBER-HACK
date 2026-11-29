@@ -2251,7 +2251,7 @@ function SearchWorkspace({ analyses, candidateId, reference, onCandidateChange, 
   analyses: Analysis[]; candidateId: string; reference: (Candidate & { clipName: string }) | null;
   onCandidateChange: (id: string) => void; onReview: (id: string) => void;
 }) {
-  const [matches, setMatches] = useState<(Candidate & { similarity: number; filename: string })[]>([]);
+  const [matches, setMatches] = useState<(Candidate & { similarity: number; filename: string; sameSourceVideo?: boolean })[]>([]);
   const [notice, setNotice] = useState('');
   const [threshold, setThreshold] = useState(52);
   const [busy, setBusy] = useState(false);
@@ -2290,13 +2290,13 @@ function SearchWorkspace({ analyses, candidateId, reference, onCandidateChange, 
           <option value={90}>90% · Highest similarity</option>
         </select>
       </label>
-      <div className="search-method"><Fingerprint size={18} /><div><strong>Local SFace 128-D embedding search</strong><span>Compares deep facial embeddings from uploaded workspace clips only. No Aadhaar or external criminal databases.</span></div></div>
+      <div className="search-method"><Fingerprint size={18} /><div><strong>Local SFace 128-D embedding search</strong><span>Compares saved face embeddings from scanned videos. Scan each new upload first. Same-source copies are labelled.</span></div></div>
       <button className="button button-primary search-submit" disabled={!selected || busy} onClick={() => void search()}>{busy ? <LoaderCircle size={17} className="spin" /> : <Search size={17} />}{busy ? 'Searching embeddings…' : 'Search other clips'}<ArrowRight size={17} /></button>
     </section>
 
     <section className="panel search-results-panel"><SectionTitle title="Similar candidates" detail={matches.length ? `${matches.length} results from other clips` : 'Search results appear here'} action={matches.length > 0 ? <span className="sorted-indicator">BEST MATCH FIRST</span> : undefined} />
       {notice && <div className="search-notice"><AlertCircle size={15} />{notice}</div>}
-      {matches.length ? <div className="match-list">{matches.map((match) => <article className="match-row" key={match.id}><img src={match.imageUrl} alt="Similar candidate frame" /><div className="match-main"><strong>{match.filename}</strong><span>{match.timeLabel} · Track {match.trackId} · Frame quality {Math.round(match.score)}</span><div className="match-flags">{match.flags.map((flag) => <small key={flag}>{flag}</small>)}</div></div><div className="similarity-score"><strong>{Math.round(match.similarity)}%</strong><span>similarity score</span></div><button className="button button-outline button-compact" onClick={() => onReview(match.analysisId)}>Review clip <ChevronRight size={15} /></button></article>)}</div> : <div className="search-empty"><div className="search-empty-icon"><Search size={24} /></div><h3>{busy ? 'Searching local clips' : candidateId ? 'No matches found' : 'Choose a reference candidate'}</h3><p>{busy ? 'Comparing 128-D embeddings across other clips in this local workspace.' : candidateId ? 'No eligible face crossed the threshold. Try a clearer reference or another recording.' : 'Run an analysis and choose a candidate frame to compare it across other uploaded clips.'}</p></div>}
+      {matches.length ? <div className="match-list">{matches.map((match) => <article className="match-row" key={match.id}><img src={match.imageUrl} alt="Similar candidate frame" /><div className="match-main"><strong>{match.filename}</strong>{match.sameSourceVideo && <small>Same source video · duplicate upload</small>}<span>{match.timeLabel} · Track {match.trackId} · Frame quality {Math.round(match.score)}</span><div className="match-flags">{match.flags.map((flag) => <small key={flag}>{flag}</small>)}</div></div><div className="similarity-score"><strong>{Math.round(match.similarity)}%</strong><span>similarity score</span></div><button className="button button-outline button-compact" onClick={() => onReview(match.analysisId)}>Review clip <ChevronRight size={15} /></button></article>)}</div> : <div className="search-empty"><div className="search-empty-icon"><Search size={24} /></div><h3>{busy ? 'Searching local clips' : candidateId ? 'No matches found' : 'Choose a reference candidate'}</h3><p>{busy ? 'Comparing 128-D embeddings across other clips in this local workspace.' : candidateId ? 'No eligible face crossed the threshold. Try a clearer reference or another recording.' : 'Run an analysis and choose a candidate frame to compare it across other uploaded clips.'}</p></div>}
     </section>
   </div>;
 }

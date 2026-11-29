@@ -233,6 +233,14 @@ def run() -> None:
             search = client.post("/api/search", headers={"X-CSRF-Token": csrf}, json={"candidate_id": candidate_ids[0]})
             assert search.status_code == 200 and search.json()["matches"][0]["similarity"] > 99
             assert "not identity verification" in search.json()["notice"]
+            with store.connect() as db:
+                db.execute("UPDATE clips SET sha256=? WHERE id=?", (clip["sha256"], second["id"]))
+            duplicate_search = client.post("/api/search", headers={"X-CSRF-Token": csrf}, json={"candidate_id": candidate_ids[0]})
+            assert duplicate_search.status_code == 200
+            assert any(hit["clipId"] == second["id"] and hit["sameSourceVideo"] for hit in duplicate_search.json()["matches"])
+            assert all(hit["clipId"] != clip["id"] for hit in duplicate_search.json()["matches"])
+            with store.connect() as db:
+                db.execute("UPDATE clips SET sha256=? WHERE id=?", (second["sha256"], second["id"]))
             pdf = client.get(f"/api/evidence/{analysis_id}.pdf")
             assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF"), (pdf.status_code, pdf.text[:500])
             if os.environ.get("DRISHTI_SMOKE_PDF_OUT"):
