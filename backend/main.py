@@ -11,6 +11,7 @@ from importlib.util import find_spec
 import json
 import mimetypes
 import os
+import platform
 import re
 import shutil
 import socket
@@ -44,7 +45,7 @@ from reportlab.platypus import Image as ReportImage, Paragraph, SimpleDocTemplat
 from xml.sax.saxutils import escape
 
 from backend.face_visibility import visibility_jobs
-from backend import analysis, auth, blockchain, forensics, geometry_analysis, person_groups, store, streams
+from backend import analysis, advanced_vision, auth, benchmarks, blockchain, forensics, geometry_analysis, person_groups, store, streams
 from backend.face_enhancement import enhance, enhance_nearby, quality
 from backend.security import encrypt_snapshot, sign_manifest, verify_manifest
 from security_portal import router as security_portal_router
@@ -64,6 +65,7 @@ def startup() -> None:
     global analysis_pool
     cv2.setNumThreads(2)
     store.init_db()
+    benchmarks.init()
     analysis_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drishti-analysis")
     with store.connect() as db:
         interrupted = db.execute("SELECT id FROM analyses WHERE status IN ('queued','running')").fetchall()
@@ -2124,6 +2126,60 @@ def load_judge_demo() -> dict:
         "sampleJournalCsv": "timestamp,txn_ref,atm_id,status\n2026-11-07T13:08:04,DEMO-TXN-001,ATM-01,DISPUTED",
         "notice": "Practice transaction ready. Review the clip and acknowledge the missing bank reference.",
     }
+
+
+class BenchmarkRequest(BaseModel):
+    clip_id: str
+    sample_count: int = Field(default=8, ge=1, le=30)
+    annotations: list[dict] | None = Field(default=None, min_length=1, max_length=30)
+
+
+@app.get("/api/benchmarks")
+def benchmark_history() -> list[dict]:
+    return benchmarks.list_runs()
+
+
+@app.post("/api/benchmarks", status_code=202)
+def start_benchmark(payload: BenchmarkRequest, request: Request) -> dict:
+    clip = _clip_or_404(payload.clip_id)
+    if not _matches_sha256(Path(clip["source_path"]), clip["sha256"]) or not _matches_sha256(Path(clip["path"]), clip["analysis_sha256"]):
+        raise HTTPException(409, "Video integrity check failed.")
+    samples = payload.annotations
+    if samples is not None:
+        try:
+            for sample in samples:
+                if isinstance(sample.get("time"), bool) or not isinstance(sample.get("time"), (int,float)) or not 0 <= sample["time"] < clip["duration"]:
+                    raise ValueError("Every frame needs a time within the clip, in seconds.")
+                if not any(name in sample for name in ("person", "face")):
+                    raise ValueError("Add person or face boxes to every labelled frame. Use [] for a negative frame.")
+                for name in ("person", "face"):
+                    boxes = sample.get(name, [])
+                    if not isinstance(boxes, list) or len(boxes) > 100:
+                        raise ValueError("Provide at most 100 boxes per frame.")
+                    for box in boxes:
+                        if not isinstance(box, list) or len(box) != 4 or not all(isinstance(v,(int,float)) and not isinstance(v,bool) and 0 <= v <= 1 for v in box) or not (box[0]<box[2] and box[1]<box[3]):
+                            raise ValueError("Boxes must be [left,top,right,bottom], normalized between 0 and 1.")
+            for name in ("person", "face"):
+                if any(name in sample for sample in samples) and not all(name in sample for sample in samples):
+                    raise ValueError("Label the same model types on every frame.")
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        samples = [{"time": clip["duration"]*(i+.5)/payload.sample_count} for i in range(payload.sample_count)]
+    if analysis_pool is None:
+        raise HTTPException(503, "Analysis worker is unavailable.")
+    result = {"id": uuid.uuid4().hex, "createdAt": now(), "status": "queued", "clipName": clip["filename"],
+              "sourceSha256": clip["sha256"], "analysisSha256": clip["analysis_sha256"],
+              "models": analysis.model_status(), "hardware": {"cpu": platform.processor(), "os": platform.platform()},
+              "video": {"width": clip["width"], "height": clip["height"], "duration": clip["duration"], "fps": clip["fps"]},
+              "sampleCount": len(samples), "completedFrames": 0, "annotations": samples if payload.annotations else None}
+    result["weights"] = {path.name: _file_sha256(path) for path in (analysis.PERSON_MODEL, analysis.SCRFD_MODEL if analysis.SCRFD_MODEL.is_file() else analysis.FACE_MODEL, analysis.SFACE_MODEL, advanced_vision.POSE_WEIGHTS, forensics._SR_MODEL_PATH) if path.is_file()}
+    benchmarks.save(result)
+    actor = request.state.session["user"]["id"]
+    with store.connect() as db:
+        store.append_audit(db, "benchmark.queued", result["id"], f"Clip {clip['id']}; {len(samples)} frames")
+    analysis_pool.submit(benchmarks.run, result.copy(), clip, samples, actor)
+    return result
 
 
 @app.post("/api/demo/load")
